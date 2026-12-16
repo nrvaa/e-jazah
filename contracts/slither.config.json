@@ -1,0 +1,6 @@
+{
+  "filter_paths": "node_modules|test",
+  "exclude_dependencies": true,
+  "exclude_informational": false,
+  "solc_remaps": "@openzeppelin/=node_modules/@openzeppelin/"
+}

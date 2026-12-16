@@ -1,0 +1,11 @@
+project_root: "{{ playbook_dir }}/../.."
+namespace: vault-ijazah
+kube_context: kind-vault
+kind_cluster: vault
+image_tag: local
+images:
+  - vault-ijazah/chain
+  - vault-ijazah/deployer
+  - vault-ijazah/backend
+  - vault-ijazah/frontend
+rollout_timeout: 180s

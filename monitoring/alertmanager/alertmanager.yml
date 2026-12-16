@@ -1,0 +1,21 @@
+# Default: alert hanya tampil di UI Alertmanager (http://localhost:9093).
+# Untuk notifikasi nyata, ganti receiver dengan webhook Discord/Slack/Telegram
+# (URL webhook simpan sebagai secret, jangan di-commit).
+route:
+  receiver: default
+  group_by: [alertname, category]
+  group_wait: 10s
+  group_interval: 1m
+  repeat_interval: 1h
+  routes:
+    - matchers: [severity="critical"]
+      receiver: default
+      repeat_interval: 15m
+
+receivers:
+  - name: default
+
+inhibit_rules:
+  - source_matchers: [alertname="BackendDown"]
+    target_matchers: [category="security"]
+    equal: []

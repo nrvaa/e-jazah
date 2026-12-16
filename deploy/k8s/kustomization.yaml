@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# Namespace, ResourceQuota, dan LimitRange dibuat oleh Terraform (deploy/terraform).
+# Secret dibuat dari file ./secrets oleh Ansible/CI (tidak pernah di-commit).
+namespace: vault-ijazah
+labels:
+  - pairs: { app.kubernetes.io/part-of: vault-ijazah }
+    includeSelectors: false
+resources:
+  - networkpolicies.yaml
+  - chain.yaml
+  - backend.yaml
+  - frontend.yaml
+images:
+  - { name: vault-ijazah/chain, newTag: local }
+  - { name: vault-ijazah/deployer, newTag: local }
+  - { name: vault-ijazah/backend, newTag: local }
+  - { name: vault-ijazah/frontend, newTag: local }

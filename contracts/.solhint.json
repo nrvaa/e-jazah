@@ -1,0 +1,17 @@
+{
+  "extends": "solhint:recommended",
+  "rules": {
+    "compiler-version": ["error", "0.8.24"],
+    "func-visibility": ["warn", { "ignoreConstructors": true }],
+    "not-rely-on-time": "off",
+    "gas-custom-errors": "off",
+    "no-global-import": "error",
+    "reason-string": "off",
+    "gas-indexed-events": "off",
+    "gas-struct-packing": "off",
+    "gas-strict-inequalities": "off",
+    "gas-increment-by-one": "off",
+    "foundry-test-functions": "off",
+    "import-path-check": "off"
+  }
+}

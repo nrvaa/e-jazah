@@ -1,0 +1,7 @@
+node_modules/
+dist/
+coverage/
+artifacts/
+cache/
+**/test/
+*.min.js

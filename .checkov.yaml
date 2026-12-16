@@ -1,0 +1,24 @@
+# Checkov: scan IaC (Kubernetes, Terraform, Dockerfile, GitHub Actions).
+# Setiap pengecualian wajib diberi alasan.
+compact: true
+quiet: true
+framework:
+  - kubernetes
+  - terraform
+  - dockerfile
+  - github_actions
+skip-path:
+  - node_modules
+  - monitoring/filebeat
+skip-check:
+  # Image lokal dimuat ke kind dengan tag "local"; digest baru ada setelah push ke registry.
+  - CKV_K8S_43
+  # imagePullPolicy IfNotPresent diperlukan untuk image lokal di kind (tidak ada registry).
+  - CKV_K8S_15
+  # Namespace diatur via kustomization.yaml, bukan per-manifest.
+  - CKV_K8S_21
+  # UID mengikuti user bawaan image (node=1000, nginx=101, foundry=1000) agar kepemilikan file konsisten.
+  # Tetap non-root, Pod Security "restricted", tanpa privilege escalation.
+  - CKV_K8S_40
+  # Input workflow_dispatch hanya menyalakan latihan rollback; tidak memengaruhi artefak build.
+  - CKV_GHA_7

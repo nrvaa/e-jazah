@@ -1,0 +1,25 @@
+# Gitleaks: pakai seluruh rule bawaan + rule khusus project.
+title = "vault-ijazah gitleaks config"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "vault-encryption-key-hex"
+description = "Kunci AES-256 (64 hex) yang ditulis langsung"
+regex = '''(?i)(vault_encryption_key|encryption_key)\s*[:=]\s*["']?[0-9a-f]{64}'''
+keywords = ["encryption_key"]
+
+[[rules]]
+id = "ethereum-private-key"
+description = "Private key Ethereum (0x + 64 hex) di dekat kata kunci"
+regex = '''(?i)(private_?key|signer_private_key|deployer_key)\s*[:=]\s*["']?0x[0-9a-f]{64}'''
+keywords = ["private"]
+
+[allowlist]
+description = "File test dan hasil build"
+paths = [
+  '''(^|/)node_modules/''',
+  '''(^|/)package-lock\.json$''',
+  '''backend/test/''',
+]

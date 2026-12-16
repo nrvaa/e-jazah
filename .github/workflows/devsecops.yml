@@ -1,0 +1,432 @@
+name: DevSecOps Pipeline
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: "0 19 * * 0" # Senin 02:00 WIB: scan penuh mingguan (dependency-check)
+  workflow_dispatch:
+    inputs:
+      rollback_drill:
+        description: "Latihan rollback: deploy image rusak lalu pastikan rollback otomatis berjalan"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Push baru membatalkan run lama di branch yang sama -> hemat waktu runner.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: "22"
+  TRIVY_VERSION: "0.61.0"
+
+jobs:
+  # ===================================================================
+  # Tahap 1 - Shift-left: secret scanning, test, SAST, SCA, IaC (paralel)
+  # ===================================================================
+  secrets-scan:
+    name: Secrets - Gitleaks & TruffleHog
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { fetch-depth: 0 }
+      - name: Gitleaks (seluruh riwayat git)
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.2 \
+            git /repo --config /repo/.gitleaks.toml --redact --no-banner --exit-code 1 \
+            --report-format sarif --report-path /repo/gitleaks.sarif
+      - name: TruffleHog (hanya secret yang terverifikasi aktif)
+        uses: trufflesecurity/trufflehog@690e5c7aff8347c3885096f3962a0633d9129607 # v3.88.23
+        with:
+          extra_args: --only-verified --fail
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with: { name: gitleaks-report, path: gitleaks.sarif, if-no-files-found: ignore }
+
+  contracts:
+    name: Smart contract - lint, test, coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: contracts } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: contracts/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test
+      - run: npm run coverage
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: contracts-coverage, path: contracts/coverage }
+
+  slither:
+    name: SAST - Slither (Solidity)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: read, security-events: write }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: crytic/slither-action@4fd765aeef19915d04ddf0be90c2930036a774d8 # v0.4.1
+        id: slither
+        with:
+          target: contracts/
+          node-version: ${{ env.NODE_VERSION }}
+          slither-config: contracts/slither.config.json
+          fail-on: high
+          sarif: slither.sarif
+      - uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
+        if: always() && steps.slither.outputs.sarif != ''
+        continue-on-error: true
+        with: { sarif_file: "${{ steps.slither.outputs.sarif }}", category: slither }
+
+  backend:
+    name: Backend - typecheck, test, coverage, npm audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults: { run: { working-directory: backend } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test:coverage
+      - name: npm audit (gagal bila ada High/Critical)
+        run: npm audit --omit=dev --audit-level=high
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with: { name: backend-coverage, path: backend/coverage }
+
+  frontend:
+    name: Frontend - typecheck, build, npm audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults: { run: { working-directory: frontend } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run build
+      - run: npm audit --omit=dev --audit-level=high
+
+  semgrep:
+    name: SAST - Semgrep (OWASP Top 10)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: read, security-events: write }
+    container: { image: semgrep/semgrep }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Semgrep scan (gagal bila ada temuan blocking)
+        run: |
+          semgrep scan \
+            --config p/owasp-top-ten --config p/nodejs --config p/typescript \
+            --config p/react --config p/jwt --config p/dockerfile --config p/github-actions \
+            --metrics=off --error --sarif-output=semgrep.sarif
+      - uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
+        if: always()
+        continue-on-error: true
+        with: { sarif_file: semgrep.sarif, category: semgrep }
+
+  sonarqube:
+    name: SAST - SonarQube quality gate
+    needs: [backend]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+      SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL || 'https://sonarcloud.io' }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with: { fetch-depth: 0 }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: backend-coverage, path: backend/coverage }
+      - name: Lewati bila SONAR_TOKEN belum diset
+        if: env.SONAR_TOKEN == ''
+        run: echo "::warning::SONAR_TOKEN belum diset, SonarQube dilewati. Lihat docs/05-panduan-pipeline.md"
+      - name: SonarQube scan + tunggu quality gate
+        if: env.SONAR_TOKEN != ''
+        uses: SonarSource/sonarqube-scan-action@2f77a1ec69fb1d595b06f35ab27e97605bdef703 # v5
+
+  sca:
+    name: SCA - Trivy & OWASP Dependency-Check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions: { contents: read, security-events: write }
+    env:
+      NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Trivy filesystem (dependency High/Critical -> gagal)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          version: v${{ env.TRIVY_VERSION }}
+      - name: Trivy SARIF (untuk tab Security)
+        if: always()
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln
+          format: sarif
+          output: trivy-fs.sarif
+          version: v${{ env.TRIVY_VERSION }}
+          skip-setup-trivy: true
+      - uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
+        if: always()
+        continue-on-error: true
+        with: { sarif_file: trivy-fs.sarif, category: trivy-fs }
+      # Dependency-Check lambat tanpa API key NVD -> jalan saat terjadwal/manual atau bila key tersedia.
+      - name: Install dependency (untuk analisis node_modules)
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || env.NVD_API_KEY != ''
+        run: for d in backend frontend contracts; do (cd $d && npm ci --ignore-scripts --no-audit --no-fund); done
+      - name: OWASP Dependency-Check
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || env.NVD_API_KEY != ''
+        uses: dependency-check/Dependency-Check_Action@1e54355a8b4c8abaa8cc7d0b70aa655a3bb15a6c # main
+        with:
+          project: vault-ijazah
+          path: .
+          format: HTML
+          out: reports
+          args: >-
+            --failOnCVSS 7
+            --enableRetired
+            --exclude "**/test/**"
+            --nvdApiKey ${{ env.NVD_API_KEY }}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with: { name: sca-reports, path: "reports\ntrivy-fs.sarif", if-no-files-found: ignore }
+
+  iac:
+    name: IaC - Checkov, Kubescape, Hadolint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions: { contents: read, security-events: write }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Checkov (K8s, Terraform, Dockerfile, GitHub Actions)
+        uses: bridgecrewio/checkov-action@172e92467db810283fc976574dcdd08a704bc432 # v12
+        with:
+          directory: .
+          config_file: .checkov.yaml
+          output_format: cli,sarif
+          output_file_path: console,checkov.sarif
+      - name: Kubescape (NSA & MITRE, gagal bila skor < 80)
+        run: |
+          docker run --rm -v "$PWD/deploy/k8s:/k8s:ro" quay.io/kubescape/kubescape-cli:v3.0.31 \
+            scan framework nsa,mitre /k8s --compliance-threshold 80 --format pretty-printer
+      - name: Hadolint (Dockerfile)
+        run: |
+          for f in backend/Dockerfile frontend/Dockerfile contracts/Dockerfile chain/Dockerfile; do
+            echo "== $f"; docker run --rm -i -v "$PWD/.hadolint.yaml:/.config/hadolint.yaml" hadolint/hadolint:v2.12.0 \
+              hadolint -c /.config/hadolint.yaml - < "$f"
+          done
+      - uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
+        if: always()
+        continue-on-error: true
+        with: { sarif_file: checkov.sarif, category: checkov }
+
+  # ===================================================================
+  # Tahap 2 - Security quality gate: build image hanya jika semua lolos
+  # ===================================================================
+  build-images:
+    name: Build & scan image - ${{ matrix.image }}
+    needs: [secrets-scan, contracts, slither, backend, frontend, semgrep, sca, iac]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions: { contents: read, security-events: write }
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - { image: backend, context: backend }
+          - { image: frontend, context: frontend }
+          - { image: deployer, context: contracts }
+          - { image: chain, context: chain }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - name: Build (dengan cache layer GitHub Actions)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ${{ matrix.context }}
+          tags: vault-ijazah/${{ matrix.image }}:local
+          load: true
+          cache-from: type=gha,scope=${{ matrix.image }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.image }}
+      - name: Trivy image scan (High/Critical -> gagal)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: vault-ijazah/${{ matrix.image }}:local
+          severity: HIGH,CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          version: v${{ env.TRIVY_VERSION }}
+      - name: SBOM CycloneDX
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: vault-ijazah/${{ matrix.image }}:local
+          format: cyclonedx
+          output: sbom-${{ matrix.image }}.cdx.json
+          version: v${{ env.TRIVY_VERSION }}
+          skip-setup-trivy: true
+      - name: Simpan image untuk tahap DAST & deploy
+        run: docker save vault-ijazah/${{ matrix.image }}:local | gzip > image-${{ matrix.image }}.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: image-${{ matrix.image }}
+          path: |
+            image-${{ matrix.image }}.tar.gz
+            sbom-${{ matrix.image }}.cdx.json
+          retention-days: 3
+
+  # ===================================================================
+  # Tahap 3 - DAST terhadap aplikasi yang berjalan (staging docker compose)
+  # ===================================================================
+  dast:
+    name: DAST - OWASP ZAP (baseline + API active scan)
+    needs: [build-images]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { pattern: image-*, merge-multiple: true }
+      - name: Load image
+        run: for f in image-*.tar.gz; do gunzip -c "$f" | docker load; done
+      - name: Jalankan stack staging
+        run: |
+          node scripts/gen-secrets.mjs
+          chmod 644 secrets/*.txt   # container berjalan sebagai uid 1000, bukan uid runner
+          docker compose up -d --no-build
+          zero="$(printf '0%.0s' {1..64})"
+          for _ in $(seq 1 60); do
+            curl -sf "http://localhost:8080/api/verify/${zero}" >/dev/null && break; sleep 3
+          done
+          docker compose ps
+      - name: Security smoke test (authN/authZ, header, rate limit)
+        run: bash scripts/security-smoke.sh http://localhost:8080
+      - name: ZAP baseline (pasif, seluruh UI)
+        run: |
+          mkdir -p reports && chmod 777 reports
+          docker run --rm --network host -v "$PWD:/zap/wrk:rw" -u zap zaproxy/zap-stable:2.16.1 \
+            zap-baseline.py -t http://localhost:8080 -c .zap/rules.tsv -r reports/zap-baseline.html -J reports/zap-baseline.json -I \
+          || { rc=$?; [ $rc -eq 2 ] || exit $rc; }
+      # Active scan langsung ke backend dengan rate limit dimatikan: respon 429 membuat ZAP
+      # salah menyimpulkan SQL injection (boolean-based). Rate limit sudah diuji di smoke test.
+      - name: ZAP API scan (aktif + terautentikasi, dari OpenAPI)
+        run: |
+          RATE_LIMIT_DISABLED=true docker compose up -d --no-build --no-deps backend
+          for _ in $(seq 1 30); do [ "$(docker inspect -f '{{.State.Health.Status}}' ijazah-chain-backend-1)" = healthy ] && break; sleep 2; done
+          # Token hanya hidup di variabel shell step ini, tidak ditulis ke GITHUB_ENV/log.
+          token=$(docker run --rm --network ijazah-chain_app curlimages/curl:8.13.0 -s -X POST http://backend:4000/api/auth/login \
+            -H 'Content-Type: application/json' -d "{\"username\":\"admin\",\"password\":\"$(cat secrets/admin_password.txt)\"}" | jq -r .token)
+          if [ -z "$token" ] || [ "$token" = null ]; then echo "Login admin gagal"; exit 1; fi
+          docker run --rm --network ijazah-chain_app -v "$PWD:/zap/wrk:rw" -u zap \
+            -e ZAP_AUTH_HEADER=Authorization -e ZAP_AUTH_HEADER_VALUE="Bearer $token" \
+            zaproxy/zap-stable:2.16.1 \
+            zap-api-scan.py -t /zap/wrk/docs/openapi.yaml -f openapi -O http://backend:4000 \
+            -c .zap/rules.tsv -r reports/zap-api.html -J reports/zap-api.json -I \
+          || { rc=$?; [ $rc -eq 2 ] || exit $rc; }
+      - name: Log container bila gagal
+        if: failure()
+        run: docker compose logs --tail 100
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with: { name: dast-reports, path: reports }
+
+  # ===================================================================
+  # Tahap 4 - Deploy ke staging Kubernetes (kind) + rollback otomatis
+  # ===================================================================
+  deploy-staging:
+    name: Deploy staging (kind + Terraform + Ansible)
+    needs: [dast, sonarqube]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: staging
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { pattern: image-*, merge-multiple: true }
+      - name: Load image
+        run: for f in image-*.tar.gz; do gunzip -c "$f" | docker load; done
+      - uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1
+        with:
+          cluster_name: vault
+          config: deploy/kind-config.yaml
+          wait: 0s
+      - name: Pasang Calico (CNI yang menegakkan NetworkPolicy)
+        run: |
+          kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/v3.29.3/manifests/calico.yaml
+          kubectl wait --for=condition=Ready nodes --all --timeout=300s
+          kubectl -n kube-system wait --for=condition=Ready pods -l k8s-app=calico-node --timeout=300s
+      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+        with: { terraform_wrapper: false }
+      - name: Install Ansible
+        run: pipx install --include-deps ansible
+      - name: Deploy (Ansible -> Terraform + kubectl apply -k + smoke test)
+        working-directory: deploy/ansible
+        run: |
+          node ../../scripts/gen-secrets.mjs
+          ansible-playbook -i inventory.ini deploy.yml
+      - name: Verifikasi NetworkPolicy (frontend tidak boleh akses chain langsung)
+        run: bash scripts/verify-netpol.sh
+      - name: Latihan rollback otomatis
+        if: inputs.rollback_drill
+        run: |
+          docker pull busybox:1.37 && docker tag busybox:1.37 vault-ijazah/backend:broken
+          kind load docker-image vault-ijazah/backend:broken --name vault
+          (cd deploy/k8s && kustomize edit set image vault-ijazah/backend=vault-ijazah/backend:broken)
+          set +e
+          (cd deploy/ansible && ansible-playbook -i inventory.ini deploy.yml -e rollout_timeout=90s)
+          rc=$?; set -e
+          [ $rc -ne 0 ] || { echo "Deploy image rusak seharusnya gagal"; exit 1; }
+          img=$(kubectl -n vault-ijazah get deploy backend -o jsonpath='{.spec.template.spec.containers[0].image}')
+          echo "Image backend setelah rollback: $img"
+          [ "$img" = "vault-ijazah/backend:local" ]
+          kubectl -n vault-ijazah rollout history deploy/backend
+      - name: Diagnosa bila gagal
+        if: failure()
+        run: |
+          kubectl -n vault-ijazah get all,netpol,pvc
+          kubectl -n vault-ijazah describe pods | tail -80
+          kubectl -n vault-ijazah logs deploy/backend --all-containers --tail 50 || true
+
+  pipeline-report:
+    name: Ringkasan pipeline
+    needs: [build-images, dast, deploy-staging]
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: { contents: read, actions: read }
+    steps:
+      - name: Durasi per job (efisiensi pipeline)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/jobs?per_page=50" \
+            --jq '.jobs[] | select(.completed_at != null) | [.name, .conclusion, ((((.completed_at|fromdate) - (.started_at|fromdate)))|tostring) + "s"] | @tsv' \
+            | awk -F'\t' 'BEGIN{print "| Job | Hasil | Durasi |\n|---|---|---|"} {print "| "$1" | "$2" | "$3" |"}' >> "$GITHUB_STEP_SUMMARY"

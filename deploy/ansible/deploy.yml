@@ -1,0 +1,84 @@
+# Deploy Vault Ijazah ke cluster kind dengan rollback otomatis kalau smoke test gagal.
+#   ansible-playbook -i inventory.ini deploy.yml
+- name: Deploy Vault Ijazah
+  hosts: local
+  gather_facts: false
+  vars:
+    kubectl: "kubectl --context {{ kube_context }} -n {{ namespace }}"
+  tasks:
+    - name: Pastikan file secret tersedia
+      ansible.builtin.stat:
+        path: "{{ project_root }}/secrets/{{ item }}"
+      loop: [jwt_secret.txt, vault_encryption_key.txt, admin_password.txt]
+      register: secret_files
+      failed_when: not secret_files.stat.exists
+
+    - name: Load image ke kind
+      ansible.builtin.command: "kind load docker-image {{ item }}:{{ image_tag }} --name {{ kind_cluster }}"
+      loop: "{{ images }}"
+      changed_when: true
+
+    - name: Terraform - baseline namespace, quota, limit range
+      community.general.terraform:
+        project_path: "{{ project_root }}/deploy/terraform"
+        state: present
+        force_init: true
+        variables:
+          kube_context: "{{ kube_context }}"
+          namespace: "{{ namespace }}"
+
+    - name: Buat/perbarui Secret dari file (tanpa menulis nilai ke log)
+      ansible.builtin.shell: |
+        set -o pipefail
+        kubectl --context {{ kube_context }} -n {{ namespace }} create secret generic vault-ijazah-secrets \
+          --from-file=jwt_secret={{ project_root }}/secrets/jwt_secret.txt \
+          --from-file=vault_encryption_key={{ project_root }}/secrets/vault_encryption_key.txt \
+          --from-file=admin_password={{ project_root }}/secrets/admin_password.txt \
+          --dry-run=client -o yaml | kubectl --context {{ kube_context }} apply -f -
+      args: { executable: /bin/bash }
+      no_log: true
+      changed_when: true
+
+    - name: Catat revisi sebelum deploy (untuk rollback)
+      ansible.builtin.command: "{{ kubectl }} get deploy backend frontend -o jsonpath='{.items[*].metadata.annotations.deployment\\.kubernetes\\.io/revision}'"
+      register: before_rev
+      failed_when: false
+      changed_when: false
+
+    - name: Deploy, verifikasi, rollback otomatis bila gagal
+      block:
+        - name: Apply manifest
+          ansible.builtin.command: "kubectl --context {{ kube_context }} apply -k {{ project_root }}/deploy/k8s"
+          changed_when: true
+
+        - name: Tunggu rollout
+          ansible.builtin.command: "{{ kubectl }} rollout status {{ item }} --timeout={{ rollout_timeout }}"
+          loop: [statefulset/chain, deploy/backend, deploy/frontend]
+          changed_when: false
+
+        - name: Smoke test lewat service frontend
+          ansible.builtin.command: >-
+            {{ kubectl }} run smoke-{{ 1000 | random }} --rm -i --restart=Never --quiet
+            --image=curlimages/curl:8.13.0
+            --overrides='{"spec":{"securityContext":{"runAsNonRoot":true,"runAsUser":100,"seccompProfile":{"type":"RuntimeDefault"}},"containers":[{"name":"c","image":"curlimages/curl:8.13.0","args":["-sf","http://frontend/api/verify/{{ '0' * 64 }}"],"securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}}}]}}'
+          register: smoke
+          changed_when: false
+          failed_when: "'NOT_FOUND' not in smoke.stdout"
+      rescue:
+        - name: ROLLBACK - kembalikan backend & frontend ke revisi sebelumnya
+          ansible.builtin.command: "{{ kubectl }} rollout undo {{ item }}"
+          loop: [deploy/backend, deploy/frontend]
+          when: before_rev.rc == 0
+          changed_when: true
+          failed_when: false
+
+        - name: Tunggu rollback selesai
+          ansible.builtin.command: "{{ kubectl }} rollout status {{ item }} --timeout={{ rollout_timeout }}"
+          loop: [deploy/backend, deploy/frontend]
+          when: before_rev.rc == 0
+          changed_when: false
+          failed_when: false
+
+        - name: Gagalkan playbook supaya terlihat di CI
+          ansible.builtin.fail:
+            msg: "Deploy gagal, sudah di-rollback ke revisi sebelumnya ({{ before_rev.stdout | default('n/a') }})."

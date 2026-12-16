@@ -1,0 +1,28 @@
+# Rollback manual (SOP IR-04).
+#   ansible-playbook -i inventory.ini rollback.yml                 -> ke revisi sebelumnya
+#   ansible-playbook -i inventory.ini rollback.yml -e revision=3   -> ke revisi tertentu
+- name: Rollback Vault Ijazah
+  hosts: local
+  gather_facts: false
+  vars:
+    kubectl: "kubectl --context {{ kube_context }} -n {{ namespace }}"
+    revision: ""
+  tasks:
+    - name: Riwayat revisi
+      ansible.builtin.command: "{{ kubectl }} rollout history deploy/backend"
+      register: history
+      changed_when: false
+
+    - name: Tampilkan riwayat
+      ansible.builtin.debug:
+        var: history.stdout_lines
+
+    - name: Rollback
+      ansible.builtin.command: "{{ kubectl }} rollout undo {{ item }} {{ ('--to-revision=' ~ revision) if revision else '' }}"
+      loop: [deploy/backend, deploy/frontend]
+      changed_when: true
+
+    - name: Tunggu sehat
+      ansible.builtin.command: "{{ kubectl }} rollout status {{ item }} --timeout={{ rollout_timeout }}"
+      loop: [deploy/backend, deploy/frontend]
+      changed_when: false

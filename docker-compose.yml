@@ -1,0 +1,184 @@
+# Vault Ijazah - stack lokal
+#   docker compose up -d --build                          -> aplikasi (chain + deployer + backend + frontend)
+#   docker compose --profile monitoring up -d             -> + Prometheus, Alertmanager, Grafana
+#   docker compose --profile logging up -d                -> + Elasticsearch, Kibana, Filebeat (butuh RAM ~2GB)
+name: ijazah-chain
+
+x-hardening: &hardening
+  security_opt:
+    - no-new-privileges:true
+  cap_drop: [ALL]
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  # ---------- Blockchain lokal (simulasi) ----------
+  chain:
+    <<: *hardening
+    build: ./chain
+    image: vault-ijazah/chain:local
+    # Anvil = node Ethereum lokal (simulasi). State disimpan ke volume supaya data tidak hilang saat restart.
+    volumes:
+      - chain-data:/data
+    networks: [chain]
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 512M }
+
+  deployer:
+    build: ./contracts
+    image: vault-ijazah/deployer:local
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    restart: "no"
+    depends_on:
+      chain: { condition: service_healthy }
+    volumes:
+      - deployments:/deployments
+    networks: [chain]
+
+  # ---------- Aplikasi ----------
+  backend:
+    <<: *hardening
+    build: ./backend
+    image: vault-ijazah/backend:local
+    read_only: true
+    tmpfs: [/tmp]
+    depends_on:
+      deployer: { condition: service_completed_successfully }
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: info
+      RPC_URL: http://chain:8545
+      DEPLOYMENT_FILE: /deployments/localchain.json
+      CORS_ORIGIN: http://localhost:8080
+      PUBLIC_VERIFY_BASE_URL: http://localhost:8080/verify
+      ADMIN_USERNAME: admin
+      # Hanya di-set true oleh pipeline DAST (scanner terganggu rate limit). Default: aktif.
+      RATE_LIMIT_DISABLED: ${RATE_LIMIT_DISABLED:-false}
+      JWT_SECRET_FILE: /run/secrets/jwt_secret
+      VAULT_ENCRYPTION_KEY_FILE: /run/secrets/vault_encryption_key
+      ADMIN_PASSWORD_FILE: /run/secrets/admin_password
+    secrets: [jwt_secret, vault_encryption_key, admin_password]
+    volumes:
+      - backend-data:/data
+      - deployments:/deployments:ro
+    networks: [app, chain, monitoring]
+    deploy:
+      resources:
+        limits: { cpus: "1", memory: 512M }
+
+  frontend:
+    <<: *hardening
+    build: ./frontend
+    image: vault-ijazah/frontend:local
+    read_only: true
+    tmpfs: [/tmp]
+    depends_on:
+      backend: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:8080:8080"
+    networks: [edge, app]
+    deploy:
+      resources:
+        limits: { cpus: "0.5", memory: 128M }
+
+  # ---------- Monitoring (profile: monitoring) ----------
+  prometheus:
+    <<: *hardening
+    profiles: [monitoring]
+    image: prom/prometheus:v3.3.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    ports: ["127.0.0.1:9090:9090"]
+    networks: [monitoring]
+
+  alertmanager:
+    <<: *hardening
+    profiles: [monitoring]
+    image: prom/alertmanager:v0.28.1
+    volumes:
+      - ./monitoring/alertmanager:/etc/alertmanager:ro
+    ports: ["127.0.0.1:9093:9093"]
+    networks: [monitoring]
+
+  grafana:
+    <<: *hardening
+    profiles: [monitoring]
+    image: grafana/grafana:11.6.0
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana_admin_password
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+    secrets: [grafana_admin_password]
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports: ["127.0.0.1:${GRAFANA_PORT:-3002}:3000"]
+    networks: [monitoring]
+
+  # ---------- Centralized logging (profile: logging) ----------
+  elasticsearch:
+    profiles: [logging]
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.17.4
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false" # hanya untuk lab lokal; port tidak diekspos ke luar host
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    volumes: [es-data:/usr/share/elasticsearch/data]
+    networks: [logging]
+    restart: unless-stopped
+
+  kibana:
+    profiles: [logging]
+    image: docker.elastic.co/kibana/kibana:8.17.4
+    environment:
+      ELASTICSEARCH_HOSTS: http://elasticsearch:9200
+    ports: ["127.0.0.1:5601:5601"]
+    depends_on: [elasticsearch]
+    networks: [logging]
+    restart: unless-stopped
+
+  filebeat:
+    profiles: [logging]
+    image: docker.elastic.co/beats/filebeat:8.17.4
+    user: root # perlu membaca log container docker
+    command: ["filebeat", "-e", "--strict.perms=false"]
+    volumes:
+      - ./monitoring/filebeat/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on: [elasticsearch]
+    networks: [logging]
+    restart: unless-stopped
+
+# Segmentasi jaringan: chain hanya bisa diakses backend & deployer, tanpa akses internet.
+networks:
+  edge: {}
+  app: { internal: true }
+  chain: { internal: true }
+  monitoring: {}
+  logging: {}
+
+secrets:
+  jwt_secret: { file: ./secrets/jwt_secret.txt }
+  vault_encryption_key: { file: ./secrets/vault_encryption_key.txt }
+  admin_password: { file: ./secrets/admin_password.txt }
+  grafana_admin_password: { file: ./secrets/grafana_admin_password.txt }
+
+volumes:
+  chain-data:
+  deployments:
+  backend-data:
+  prometheus-data:
+  grafana-data:
+  es-data:

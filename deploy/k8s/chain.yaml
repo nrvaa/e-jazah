@@ -1,0 +1,75 @@
+# Node blockchain lokal (Anvil) - simulasi jaringan blockchain di dalam cluster.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: chain
+automountServiceAccountToken: false
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: chain
+  labels: { app.kubernetes.io/name: chain, app.kubernetes.io/part-of: vault-ijazah }
+spec:
+  serviceName: chain
+  replicas: 1
+  selector:
+    matchLabels: { app.kubernetes.io/name: chain }
+  template:
+    metadata:
+      labels: { app.kubernetes.io/name: chain, app.kubernetes.io/part-of: vault-ijazah }
+    spec:
+      serviceAccountName: chain
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: anvil
+          image: vault-ijazah/chain:local
+          imagePullPolicy: IfNotPresent
+          env:
+            - { name: HOME, value: /tmp } # root FS read-only
+          ports:
+            - { name: rpc, containerPort: 8545 }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          readinessProbe:
+            exec: { command: [cast, block-number, --rpc-url, "http://127.0.0.1:8545"] }
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket: { port: rpc }
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests: { cpu: 100m, memory: 128Mi }
+            limits: { cpu: "1", memory: 512Mi }
+          volumeMounts:
+            - { name: chain-data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: tmp
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: chain-data
+      spec:
+        accessModes: [ReadWriteOnce]
+        resources:
+          requests: { storage: 1Gi }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: chain
+  labels: { app.kubernetes.io/name: chain }
+spec:
+  type: ClusterIP
+  selector: { app.kubernetes.io/name: chain }
+  ports:
+    - { name: rpc, port: 8545, targetPort: rpc }

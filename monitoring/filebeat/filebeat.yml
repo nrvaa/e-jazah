@@ -1,0 +1,33 @@
+# Mengumpulkan log JSON semua container project ke Elasticsearch.
+# Di Kibana: buat data view "vault-logs-*", filter `security : true` untuk event keamanan.
+filebeat.autodiscover:
+  providers:
+    - type: docker
+      hints.enabled: false
+      templates:
+        - condition:
+            contains:
+              docker.container.labels.com_docker_compose_project: "ijazah-chain"
+          config:
+            - type: container
+              paths:
+                - /var/lib/docker/containers/${data.docker.container.id}/*.log
+
+processors:
+  - decode_json_fields:
+      fields: ["message"]
+      target: "app"
+      overwrite_keys: true
+      add_error_key: false
+  - drop_fields:
+      fields: ["agent.ephemeral_id", "ecs", "input"]
+      ignore_missing: true
+
+output.elasticsearch:
+  hosts: ["http://elasticsearch:9200"]
+  index: "vault-logs-%{+yyyy.MM.dd}"
+
+setup.template.name: "vault-logs"
+setup.template.pattern: "vault-logs-*"
+setup.ilm.enabled: false
+logging.level: warning

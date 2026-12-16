@@ -1,0 +1,3 @@
+failure-threshold: error
+ignored:
+  - DL3018 # apk upgrade tanpa pin versi: sengaja agar selalu dapat patch keamanan terbaru

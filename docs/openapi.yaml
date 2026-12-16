@@ -1,0 +1,150 @@
+openapi: 3.0.3
+info:
+  title: Vault Ijazah API
+  version: 1.0.0
+  description: API penerbitan dan verifikasi ijazah berbasis blockchain (simulasi lokal).
+servers:
+  - url: http://localhost:8080
+components:
+  securitySchemes:
+    bearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  schemas:
+    Error:
+      type: object
+      properties:
+        error: { type: string }
+    VerifyResult:
+      type: object
+      properties:
+        status: { type: string, enum: [VALID, REVOKED, NOT_FOUND, TAMPERED] }
+        docHash: { type: string }
+paths:
+  /api/auth/login:
+    post:
+      summary: Login petugas
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, example: admin }
+                password: { type: string, example: wrong-password }
+      responses:
+        "200": { description: JWT }
+        "401": { description: Kredensial salah }
+        "423": { description: Akun terkunci }
+        "429": { description: Rate limit }
+  /api/auth/me:
+    get:
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: User aktif }
+        "401": { description: Tidak terautentikasi }
+  /api/auth/users:
+    get:
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: Daftar user (admin) }
+        "401": { description: Tidak terautentikasi }
+    post:
+      security: [{ bearer: [] }]
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                username: { type: string, example: staf.baak }
+                password: { type: string, example: Contoh-Password-1 }
+                role: { type: string, enum: [admin, issuer] }
+      responses:
+        "201": { description: Dibuat }
+        "401": { description: Tidak terautentikasi }
+  /api/ijazah:
+    get:
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, example: 10 } }
+        - { name: offset, in: query, schema: { type: integer, example: 0 } }
+      responses:
+        "200": { description: Daftar ijazah }
+        "401": { description: Tidak terautentikasi }
+    post:
+      security: [{ bearer: [] }]
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                nomorIjazah: { type: string, example: UNIV/2026/0001 }
+                nama: { type: string, example: Budi Santoso }
+                nim: { type: string, example: "2210511001" }
+                prodi: { type: string, example: Informatika }
+                tanggalLulus: { type: string, example: "2026-08-20" }
+                file: { type: string, format: binary }
+      responses:
+        "201": { description: Diterbitkan }
+        "401": { description: Tidak terautentikasi }
+  /api/ijazah/{id}/file:
+    get:
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, example: 1 } }
+      responses:
+        "200": { description: PDF }
+        "401": { description: Tidak terautentikasi }
+  /api/ijazah/{id}/revoke:
+    post:
+      security: [{ bearer: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: integer, example: 1 } }
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                reason: { type: string, example: Salah cetak }
+      responses:
+        "200": { description: Dicabut }
+        "401": { description: Tidak terautentikasi }
+  /api/verify/{hash}:
+    get:
+      summary: Verifikasi publik berdasarkan hash SHA-256
+      parameters:
+        - name: hash
+          in: path
+          required: true
+          schema: { type: string, example: "0000000000000000000000000000000000000000000000000000000000000000" }
+      responses:
+        "200":
+          description: Hasil verifikasi
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/VerifyResult" }
+        "400": { description: Hash tidak valid }
+  /api/verify:
+    post:
+      summary: Verifikasi publik dengan unggah PDF
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              properties:
+                file: { type: string, format: binary }
+      responses:
+        "200": { description: Hasil verifikasi }
+  /api/audit:
+    get:
+      security: [{ bearer: [] }]
+      responses:
+        "200": { description: Audit log (admin) }
+        "401": { description: Tidak terautentikasi }

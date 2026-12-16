@@ -1,0 +1,58 @@
+# Containment insiden (SOP IR-02: kredensial issuer/JWT bocor).
+#   ansible-playbook -i inventory.ini contain-incident.yml -e ir_action=pause-contract
+#   ansible-playbook -i inventory.ini contain-incident.yml -e ir_action=unpause-contract
+#   ansible-playbook -i inventory.ini contain-incident.yml -e ir_action=rotate-jwt
+- name: Containment insiden Vault Ijazah
+  hosts: local
+  gather_facts: false
+  vars:
+    kubectl: "kubectl --context {{ kube_context }} -n {{ namespace }}"
+    ir_action: ""
+  tasks:
+    - name: Validasi aksi
+      ansible.builtin.assert:
+        that: ir_action in ['pause-contract', 'unpause-contract', 'rotate-jwt']
+        fail_msg: "ir_action harus pause-contract | unpause-contract | rotate-jwt"
+
+    - name: Ambil alamat kontrak & admin dari pod backend
+      ansible.builtin.command: "{{ kubectl }} exec deploy/backend -c backend -- cat /deployments/localchain.json"
+      register: deployment_raw
+      changed_when: false
+      when: ir_action is search('contract')
+
+    - name: Kill-switch smart contract (pause/unpause)
+      vars:
+        dep: "{{ deployment_raw.stdout | from_json }}"
+        fn: "{{ 'pause()' if ir_action == 'pause-contract' else 'unpause()' }}"
+      ansible.builtin.command: >-
+        {{ kubectl }} exec statefulset/chain -- cast send {{ dep.address }} "{{ fn }}"
+        --unlocked --from {{ dep.admin }} --rpc-url http://127.0.0.1:8545
+      when: ir_action is search('contract')
+      changed_when: true
+
+    - name: Rotasi JWT secret (semua sesi login langsung tidak berlaku)
+      when: ir_action == 'rotate-jwt'
+      block:
+        - name: Generate secret baru
+          ansible.builtin.command: "node {{ project_root }}/scripts/gen-secrets.mjs --rotate jwt_secret.txt"
+          changed_when: true
+
+        - name: Perbarui Secret di cluster
+          ansible.builtin.shell: |
+            set -o pipefail
+            kubectl --context {{ kube_context }} -n {{ namespace }} create secret generic vault-ijazah-secrets \
+              --from-file=jwt_secret={{ project_root }}/secrets/jwt_secret.txt \
+              --from-file=vault_encryption_key={{ project_root }}/secrets/vault_encryption_key.txt \
+              --from-file=admin_password={{ project_root }}/secrets/admin_password.txt \
+              --dry-run=client -o yaml | kubectl --context {{ kube_context }} apply -f -
+          args: { executable: /bin/bash }
+          no_log: true
+          changed_when: true
+
+        - name: Restart backend agar memuat secret baru
+          ansible.builtin.command: "{{ kubectl }} rollout restart deploy/backend"
+          changed_when: true
+
+        - name: Tunggu backend sehat
+          ansible.builtin.command: "{{ kubectl }} rollout status deploy/backend --timeout={{ rollout_timeout }}"
+          changed_when: false

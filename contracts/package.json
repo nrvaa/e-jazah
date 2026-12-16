@@ -1,0 +1,19 @@
+{
+  "name": "vault-ijazah-contracts",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Smart contract IjazahRegistry (Hardhat)",
+  "scripts": {
+    "compile": "hardhat compile",
+    "test": "hardhat test",
+    "coverage": "hardhat coverage",
+    "lint": "solhint \"contracts/**/*.sol\"",
+    "deploy:local": "hardhat compile && node scripts/deploy.js"
+  },
+  "devDependencies": {
+    "@nomicfoundation/hardhat-toolbox": "^5.0.0",
+    "@openzeppelin/contracts": "^5.1.0",
+    "hardhat": "^2.22.17",
+    "solhint": "^5.0.3"
+  }
+}
