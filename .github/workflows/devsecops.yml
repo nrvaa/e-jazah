@@ -174,7 +174,7 @@ jobs:
         run: echo "::warning::SONAR_TOKEN belum diset, SonarQube dilewati. Lihat docs/05-panduan-pipeline.md"
       - name: SonarQube scan + tunggu quality gate
         if: env.SONAR_TOKEN != ''
-        uses: SonarSource/sonarqube-scan-action@2f77a1ec69fb1d595b06f35ab27e97605bdef703 # v5
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
 
   sca:
     name: SCA - Trivy & OWASP Dependency-Check
@@ -273,9 +273,9 @@ jobs:
           - { image: chain, context: chain }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Build (dengan cache layer GitHub Actions)
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ matrix.context }}
           tags: vault-ijazah/${{ matrix.image }}:local
@@ -378,7 +378,7 @@ jobs:
         with: { pattern: image-*, merge-multiple: true }
       - name: Load image
         run: for f in image-*.tar.gz; do gunzip -c "$f" | docker load; done
-      - uses: helm/kind-action@ef37e7f390d99f746eb8b610417061a60e82a6cc # v1
+      - uses: helm/kind-action@ea822c7bf1874f08e5a491df991c228edffc3376 # v1.15.2
         with:
           cluster_name: vault
           config: deploy/kind-config.yaml
@@ -388,7 +388,7 @@ jobs:
           kubectl apply -f https://raw.githubusercontent.com/projectcalico/calico/v3.29.3/manifests/calico.yaml
           kubectl wait --for=condition=Ready nodes --all --timeout=300s
           kubectl -n kube-system wait --for=condition=Ready pods -l k8s-app=calico-node --timeout=300s
-      - uses: hashicorp/setup-terraform@b9cd54a3c349d3f38e8881555d616ced269862dd # v3
+      - uses: hashicorp/setup-terraform@dfe3c3f87815947d99a8997f908cb6525fc44e9e # v4.0.1
         with: { terraform_wrapper: false }
       - name: Install Ansible
         run: pipx install --include-deps ansible
