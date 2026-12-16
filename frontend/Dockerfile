@@ -8,7 +8,7 @@ COPY src ./src
 RUN npm run build
 
 # nginx-unprivileged: jalan sebagai non-root di port 8080
-FROM nginxinc/nginx-unprivileged:1.27-alpine AS runtime
+FROM nginxinc/nginx-unprivileged:1.31-alpine AS runtime
 USER root
 RUN apk upgrade --no-cache
 USER 101
