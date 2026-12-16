@@ -1,8 +1,32 @@
 version: 2
+# Update minor/patch otomatis (keamanan); lompatan major (misal Hardhat 3, Node 25) ditangani manual
+# karena biasanya butuh perubahan kode. cooldown 7 hari: hindari paket yang baru rilis/disusupi.
 updates:
-  - { package-ecosystem: npm, directory: /backend, schedule: { interval: weekly }, cooldown: { default-days: 7 }, open-pull-requests-limit: 5 }
-  - { package-ecosystem: npm, directory: /frontend, schedule: { interval: weekly }, cooldown: { default-days: 7 }, open-pull-requests-limit: 5 }
-  - { package-ecosystem: npm, directory: /contracts, schedule: { interval: weekly }, cooldown: { default-days: 7 }, open-pull-requests-limit: 5 }
-  - { package-ecosystem: docker, directory: /backend, schedule: { interval: weekly }, cooldown: { default-days: 7 } }
-  - { package-ecosystem: docker, directory: /frontend, schedule: { interval: weekly }, cooldown: { default-days: 7 } }
-  - { package-ecosystem: github-actions, directory: /, schedule: { interval: weekly }, cooldown: { default-days: 7 } }
+  - package-ecosystem: npm
+    directory: /backend
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    ignore: [{ dependency-name: "*", update-types: ["version-update:semver-major"] }]
+    groups: { minor-patch: { update-types: [minor, patch] } }
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    ignore: [{ dependency-name: "*", update-types: ["version-update:semver-major"] }]
+    groups: { minor-patch: { update-types: [minor, patch] } }
+  - package-ecosystem: npm
+    directory: /contracts
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    ignore: [{ dependency-name: "*", update-types: ["version-update:semver-major"] }]
+    groups: { minor-patch: { update-types: [minor, patch] } }
+  - package-ecosystem: docker
+    directories: [/backend, /frontend, /contracts, /chain]
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    ignore: [{ dependency-name: "*", update-types: ["version-update:semver-major"] }]
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups: { actions: { patterns: ["*"] } }
