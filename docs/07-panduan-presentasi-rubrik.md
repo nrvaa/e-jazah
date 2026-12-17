@@ -1,0 +1,312 @@
+# 7. Panduan Presentasi per Rubrik
+
+Pegangan saat dosen meminta "tunjukkan rubrik nomor sekian". Setiap item berisi:
+- **Buka:** apa yang ditampilkan di layar
+- **Jelaskan:** poin yang diucapkan (cukup 2-4 kalimat)
+- **Kalau ditanya:** pertanyaan yang mungkin muncul dan jawabannya
+
+Kunci presentasi: **tunjukkan bukti yang berjalan, jangan hanya file konfigurasi.** Urutannya selalu: config → hasil di pipeline → (kalau ada) demo langsung.
+
+---
+
+## Persiapan 15 menit sebelum presentasi
+
+1. Nyalakan Docker Desktop, lalu jalankan:
+   ```bash
+   docker compose --profile monitoring up -d --build
+   ```
+   Kalau RAM cukup, nyalakan juga Kibana: `docker compose --profile logging up -d`.
+2. Siapkan 2 file PDF contoh ijazah: satu "asli", satu salinan yang diedit 1 karakter.
+3. Buka tab browser berikut, dengan urutan:
+
+   | Tab | Alamat |
+   |---|---|
+   | 1. Repo GitHub | https://github.com/nrvaa/e-jazah |
+   | 2. Run pipeline terakhir yang hijau | Actions → DevSecOps Pipeline → run teratas `main` |
+   | 3. Security → Code scanning | https://github.com/nrvaa/e-jazah/security/code-scanning |
+   | 4. SonarCloud project | sonarcloud.io → project e-jazah |
+   | 5. OWASP Threat Dragon | https://www.threatdragon.com (file model sudah dibuka) |
+   | 6. Aplikasi | http://localhost:8080 |
+   | 7. Grafana | http://localhost:3002 → dashboard *Vault Ijazah - Security & Operations* |
+   | 8. Prometheus alerts | http://localhost:9090/alerts |
+   | 9. Kibana (opsional) | http://localhost:5601 → Discover, filter `app.security : true` |
+
+4. Buka VS Code di folder repo, dengan terminal Git Bash siap pakai.
+5. Login aplikasi: user `admin`, password di `secrets/admin_password.txt`. Kalau akun terkunci, lihat bagian *Masalah yang sering muncul* di [06-langkah-setelah-push.md](06-langkah-setelah-push.md).
+6. Unduh artifact `dast-reports` dari run terakhir, ekstrak, lalu siapkan `zap-api.html` untuk dibuka.
+
+---
+
+## 1. SDLC Design
+
+### 1.1 Application design
+
+**Buka:**
+- [01-perancangan-aplikasi.md](01-perancangan-aplikasi.md) di GitHub (diagram Mermaid dirender otomatis)
+- Scroll ke: tabel kebutuhan → diagram arsitektur → sequence diagram penerbitan → tabel Secure SDLC
+
+**Jelaskan:**
+- "Ijazah dicatat sebagai hash SHA-256 di smart contract. Data pribadi tetap off-chain dan file PDF dienkripsi AES-256-GCM."
+- "Arsitektur dibagi 3 zona jaringan: edge (nginx), aplikasi, dan blockchain. Zona blockchain tidak punya akses internet."
+- "Kami memakai Secure SDLC: setiap fase punya aktivitas keamanan, dari threat modeling di desain sampai monitoring di operasi."
+
+**Kalau ditanya:**
+- *Kenapa blockchain-nya lokal?* Ruang lingkup proyek adalah simulasi. Kami memakai Anvil (node Ethereum lokal) yang statenya persisten. Di produksi, ini diganti jaringan permissioned (misal Hyperledger Besu) dengan beberapa kampus sebagai validator.
+- *Kenapa nama dan NIM tidak disimpan di blockchain?* Blockchain permanen dan bisa dibaca semua orang. Menyimpan data pribadi di sana melanggar prinsip minimisasi data (UU PDP).
+- *Bagaimana kalau database diubah?* Hash metadata ikut dicatat on-chain. Saat verifikasi keduanya dibandingkan, dan kalau berbeda statusnya menjadi `TAMPERED` (bisa didemokan, lihat bagian Demo).
+
+### 1.2 Threat modeling
+
+**Buka:**
+- Threat Dragon: buka `docs/threat-model/vault-ijazah-dfd-level0.threat-dragon.json`, lalu level 1 dan level 2
+- Klik salah satu elemen (misal *Backend API*), lalu tunjukkan panel threat beserta mitigasinya
+- [02-threat-model.md](02-threat-model.md): tabel STRIDE dengan skor risiko
+
+**Jelaskan:**
+- "Kami membuat DFD bertingkat: level 0 konteks, level 1 proses utama, level 2 untuk autentikasi, penerbitan, dan verifikasi."
+- "Setiap elemen dianalisis dengan STRIDE dan diberi skor Likelihood × Impact."
+- "Setiap mitigasi bisa ditelusuri ke kode atau konfigurasi." Beri contoh: T01 brute force → lock akun setelah 5 kali gagal + rate limit + alert `BruteForceLogin`.
+
+**Kalau ditanya:**
+- *Ancaman paling kritis apa?* Kunci issuer bocor (T18), karena penyerang bisa menerbitkan ijazah yang tampak sah. Mitigasinya kill-switch `pause()` di smart contract dan playbook `contain-incident.yml`.
+- *Ada risiko yang diterima?* Ada, T20 (chain lokal bisa direset). Ini batasan simulasi dan dicatat sebagai risiko residual.
+
+---
+
+## 2. Keamanan SDLC & Shift-Left
+
+### 2.1 SAST
+
+**Buka:**
+1. `.github/workflows/devsecops.yml`, job `semgrep`, `slither`, `sonarqube`
+2. Run pipeline → job **SAST - Semgrep** → log yang menunjukkan 0 temuan blocking
+3. Tab **Security → Code scanning** (hasil Semgrep/Slither dalam format SARIF)
+4. Dashboard SonarCloud: Quality Gate *Passed*, coverage, code smells
+
+**Jelaskan:**
+- "SAST berjalan otomatis di setiap push dan PR. Kami memakai 3 tool: Semgrep untuk OWASP Top 10 di TypeScript/React, Slither khusus smart contract Solidity, dan SonarQube untuk quality gate."
+- "Opsi `--error` membuat pipeline gagal kalau ada temuan blocking."
+- **Temuan nyata yang sudah diperbaiki:** Semgrep menemukan `gcm-no-tag-length` di `backend/src/crypto.ts`. Dekripsi AES-GCM belum mengunci panjang auth tag, sehingga ciphertext berpotensi dipalsukan. Diperbaiki dengan `authTagLength: 16`.
+
+**Kalau ditanya:**
+- *Buktikan pipeline benar-benar gagal kalau ada celah.* Tunjukkan PR demo dari Tahap 7 di [06-langkah-setelah-push.md](06-langkah-setelah-push.md).
+
+### 2.2 SCA
+
+**Buka:**
+1. Job **SCA - Trivy & OWASP Dependency-Check**
+2. Artifact `sca-reports` → `dependency-check-report.html`
+3. `.github/dependabot.yml` + daftar PR Dependabot
+4. Job backend/frontend → step `npm audit`
+
+**Jelaskan:**
+- "Setiap dependency dicek terhadap database CVE dengan Trivy dan OWASP Dependency-Check. Pipeline gagal untuk High/Critical (CVSS ≥ 7)."
+- "Dependabot memantau update. Ada cooldown 7 hari, untuk menghindari paket yang baru dirilis lalu ternyata disusupi."
+- **Temuan nyata:** library `ws` (CVE DoS, dependency transitif dari ethers) diperbaiki lewat `overrides` di `package.json`, dan `zod` < 4.6.6 di-upgrade ke versi 4.
+
+**Kalau ditanya:**
+- *Kenapa PR Dependabot versi major tidak di-merge?* Lompatan major (misal Hardhat 3) mengubah API dan butuh perubahan kode. Kami hanya menerima minor/patch otomatis, setelah pipeline hijau.
+- *Ada SBOM?* Ada. Setiap image punya SBOM CycloneDX di artifact `image-*`.
+
+### 2.3 Secrets Management & Detection
+
+**Buka:**
+1. Job **Secrets - Gitleaks & TruffleHog** → log "no leaks found"
+2. `.gitignore` (folder `secrets/`), `.pre-commit-config.yaml`, `.gitleaks.toml`
+3. `docker-compose.yml` bagian `secrets:` dan env `JWT_SECRET_FILE`
+4. Demo singkat di terminal:
+   ```bash
+   docker inspect ijazah-chain-backend-1 --format '{{json .Config.Env}}'
+   ```
+   Tunjukkan bahwa yang muncul hanya *path* file (`/run/secrets/...`), bukan nilai secret.
+
+**Jelaskan:**
+- "Secret dibuat acak dengan `scripts/gen-secrets.mjs`, disimpan di folder yang di-ignore git, lalu dibaca aplikasi dari file (Docker secrets / K8s Secret volume), bukan dari environment variable."
+- "Ada 2 lapis deteksi: pre-commit gitleaks di laptop, lalu Gitleaks + TruffleHog di CI yang memindai seluruh riwayat git."
+- "Tidak ada private key blockchain di repo. Node lokal memakai akun yang sudah di-unlock. Untuk produksi disiapkan `SIGNER_PRIVATE_KEY_FILE`."
+
+**Kalau ditanya:**
+- *Kalau secret terlanjur bocor?* Jalankan SOP IR-02: `contain-incident.yml -e ir_action=rotate-jwt` merotasi JWT secret, sehingga semua sesi langsung tidak berlaku.
+
+---
+
+## 3. Keamanan Infrastruktur & Kontainer
+
+### 3.1 Container Image Scanning
+
+**Buka:**
+1. Job **Build & scan image** (4 matrix: backend, frontend, deployer, chain) → log Trivy 0 High/Critical
+2. `backend/Dockerfile`: multi-stage build, `USER 1000`, npm dihapus dari image runtime
+
+**Jelaskan:**
+- "Image hanya dibuild setelah semua scan tahap 1 lolos. Setelah itu image dipindai Trivy, dan pipeline berhenti kalau ada CVE High/Critical yang sudah punya patch."
+- "Image dibuat minimal: base alpine, multi-stage, npm dihapus dari runtime, jalan sebagai non-root."
+- **Temuan nyata:** image chain (base Ubuntu) awalnya punya 10 CVE HIGH di paket OS. Diperbaiki dengan `apt-get upgrade` saat build.
+
+### 3.2 Infrastructure as Code Security & Hardening
+
+**Buka:**
+1. `deploy/terraform/main.tf`: namespace dengan Pod Security `restricted`, ResourceQuota, LimitRange
+2. `deploy/k8s/backend.yaml`: `runAsNonRoot`, `readOnlyRootFilesystem`, `capabilities: drop ALL`, `seccompProfile`
+3. Job **IaC - Checkov, Kubescape, Hadolint** → Checkov 0 failed, skor Kubescape
+4. `.checkov.yaml`: setiap pengecualian ada alasannya
+
+**Jelaskan:**
+- "Infrastruktur ditulis sebagai kode: Terraform untuk baseline cluster, Kubernetes manifest dengan kustomize, Ansible untuk deploy."
+- "Checkov memindai K8s, Terraform, Dockerfile, dan workflow GitHub Actions. Kubescape mengukur kepatuhan terhadap framework NSA dan MITRE; skor kami 100%."
+- "Hardening mengikuti CIS: non-root, filesystem read-only, tanpa privilege escalation, limit CPU/memori."
+
+**Kalau ditanya:**
+- *Kenapa ada check yang di-skip?* Contohnya CKV_K8S_43 (image digest): image lokal di kind belum punya digest registry. Semua pengecualian tertulis beserta alasannya di `.checkov.yaml`.
+
+### 3.3 Network & Cloud Security
+
+**Buka:**
+1. `deploy/k8s/networkpolicies.yaml`: default-deny, lalu allow seperlunya
+2. Job **Deploy staging** → step **Verifikasi NetworkPolicy**:
+   ```
+   frontend -> backend : 200
+   frontend -> chain   : diblokir
+   pod lain -> backend : diblokir
+   ```
+3. `docker-compose.yml` bagian `networks:` (`app` dan `chain` bersifat `internal: true`)
+4. `frontend/nginx.conf`: `upstream` + `least_conn` (load balancing), `limit_req` (rate limit), security header
+5. Demo: `bash scripts/security-smoke.sh` → bagian header dan rate limit
+
+**Jelaskan:**
+- "Prinsip zero-trust: semua trafik ditolak dulu, lalu dibuka hanya alur yang perlu, yaitu internet → frontend → backend → blockchain."
+- "Hasilnya dibuktikan di cluster sungguhan dengan Calico: pod frontend tidak bisa langsung menghubungi blockchain."
+- "nginx berfungsi sebagai reverse proxy dan load balancer. Frontend punya 2 replika di belakang Service K8s."
+
+**Kalau ditanya:**
+- *Tidak pakai Suricata/Snort?* Rubrik menyebutnya sebagai contoh. Kami menerapkan kontrol yang setara di lapisan yang kami kendalikan: NetworkPolicy, segmentasi jaringan, rate limiting, dan alert lonjakan akses ditolak. IDS jaringan seperti Suricata bisa ditambahkan di level host sebagai pengembangan berikutnya.
+
+---
+
+## 4. Otomatisasi CI/CD & Quality Gates
+
+### 4.1 Security Quality Gates & Fail-Fast
+
+**Buka:**
+1. Halaman ringkasan run → **graph job**
+2. Di `devsecops.yml`, tunjukkan `needs:` di job `build-images` (butuh 8 job lolos) dan `fail-fast: true`
+3. PR demo yang gagal (dari Tahap 7 checklist): job merah, sedangkan build/DAST/deploy *skipped*
+
+**Jelaskan:**
+- "Pipeline punya 4 tahap. Tahap 1 menjalankan 8 job keamanan paralel. Kalau satu saja gagal, image tidak dibuild, DAST tidak jalan, dan tidak ada deploy."
+- "Setiap scanner dikonfigurasi keluar dengan error untuk temuan High/Critical. Itulah gate-nya."
+- "Semua GitHub Action di-pin ke SHA commit, sehingga tag yang digeser oleh pihak lain tidak bisa menyusupkan kode ke pipeline kami (serangan supply chain)."
+
+### 4.2 DAST & Dynamic Testing Integration
+
+**Buka:**
+1. Job **DAST - OWASP ZAP** → step smoke test (19 cek PASS), ZAP baseline, ZAP API scan
+2. File `zap-api.html` dari artifact `dast-reports`
+3. `.zap/rules.tsv`: rule berisiko tinggi di-set `FAIL`
+4. `docs/openapi.yaml`: spec yang dipakai ZAP untuk menyerang API
+
+**Jelaskan:**
+- "Aplikasi dijalankan di staging (docker compose) dari image hasil build, lalu diserang otomatis sebelum boleh di-deploy."
+- "Ada 3 lapis: smoke test keamanan buatan sendiri (bypass auth, JWT `alg=none`, rate limit), ZAP baseline (pasif), dan ZAP API scan (aktif + login dengan token admin)."
+- **Temuan nyata dari ZAP yang sudah diperbaiki:**
+  1. Upload multipart rusak membuat server error 500. Sekarang dibalas 400.
+  2. Payload XSS bisa tersimpan di audit log lewat username login. Sekarang username divalidasi.
+
+**Kalau ditanya:**
+- *Kenapa API scan langsung ke backend dan rate limit dimatikan?* Awalnya ZAP melaporkan SQL injection. Setelah diselidiki, itu false positive: ZAP membandingkan respon 401 dengan 429 (rate limit) dan menganggapnya perubahan hasil query. Jadi khusus API scan rate limit dimatikan, sedangkan rate limit sendiri diuji terpisah di smoke test. Keputusan ini didokumentasikan, bukan disembunyikan.
+
+### 4.3 Pipeline Efficiency & Speed
+
+**Buka:**
+1. Halaman ringkasan run → bagian **Ringkasan pipeline** (tabel durasi per job)
+2. **Insights → Actions performance metrics** (kalau tersedia)
+3. Di `devsecops.yml`: `concurrency: cancel-in-progress`, `cache: npm`, `cache-from: type=gha`, `timeout-minutes`
+
+**Jelaskan:**
+- "Tahap pemindaian paralel. Durasi tahap 1 sama dengan job paling lambat, bukan jumlah semuanya."
+- "Ada cache dependency npm dan cache layer Docker. Image dibuild sekali lalu dipakai ulang di DAST dan deploy."
+- "Push baru otomatis membatalkan run lama di branch yang sama. Scan berat (Dependency-Check penuh) dijadwalkan mingguan supaya tidak memperlambat setiap push."
+- Sebutkan angka total durasi dari tabel, misal "pipeline lengkap ± X menit, tahap scan ± Y menit".
+
+---
+
+## 5. Observabilitas & Respon Insiden
+
+### 5.1 Centralized Logging & SIEM Integration
+
+**Buka:**
+1. Kibana → Discover → filter `app.security : true`. Tunjukkan event `login_failed`, `authz_denied`, `ijazah_revoked`.
+2. Aplikasi → menu **Admin → Jejak audit**
+3. `backend/src/logger.ts`: log JSON, redaksi field sensitif (`password`, `authorization`)
+4. `monitoring/filebeat/filebeat.yml`
+
+**Jelaskan:**
+- "Semua container menulis log JSON terstruktur. Filebeat mengirimnya ke Elasticsearch, lalu dianalisis di Kibana."
+- "Event keamanan diberi penanda `security: true` agar mudah difilter atau dijadikan rule SIEM."
+- "Password dan token otomatis disensor sebelum masuk log."
+
+### 5.2 Real-time Monitoring & Alerting
+
+**Demo langsung (paling meyakinkan):**
+1. Buka Grafana, dashboard *Vault Ijazah - Security & Operations*
+2. Di terminal jalankan `bash scripts/security-smoke.sh` 2-3 kali
+3. Tunjukkan panel *Login gagal* dan *Akses ditolak* naik
+4. Buka Prometheus `/alerts` → `BruteForceLogin` berubah menjadi *Pending/Firing*
+
+**Jelaskan:**
+- "Backend mengekspos metrik keamanan: login gagal, akses ditolak, hasil verifikasi, status blockchain."
+- "Ada 9 rule alert, dari brute force, ijazah palsu, data tampering, sampai backend atau blockchain mati. Alert dikirim ke Alertmanager."
+
+### 5.3 Incident Response & Rollback
+
+**Buka:**
+1. [03-sop-respon-insiden.md](03-sop-respon-insiden.md): 5 SOP dengan tingkat keparahan dan langkah NIST
+2. `deploy/ansible/deploy.yml`: blok `rescue` (rollback otomatis)
+3. Run pipeline dengan `rollback_drill` → log: deploy image rusak → gagal → `rollout undo` → image kembali ke `backend:local`
+4. `deploy/ansible/contain-incident.yml`: kill-switch smart contract
+
+**Jelaskan:**
+- "Kalau deploy gagal smoke test, Ansible otomatis rollback ke revisi sebelumnya. Ini kami latih di pipeline dengan image yang sengaja dirusak."
+- "Untuk insiden serius seperti kunci issuer bocor, ada kill-switch `pause()`. Penerbitan dan pencabutan berhenti, tapi verifikasi publik tetap jalan."
+
+---
+
+## 6. Dokumentasi
+
+| Item | Tunjukkan |
+|---|---|
+| 6.1 Dokumen perancangan (minggu 6) | Laporan yang disusun dari `docs/01` + `docs/02` (diunggah ke LMS) |
+| 6.2 Demo aplikasi (minggu 11) | Ikuti skenario demo di bawah |
+| 6.3 Paper (minggu 14) | Paper di LMS. Bahannya `docs/`, screenshot, dan angka-angka pipeline |
+
+---
+
+## Skenario demo aplikasi (± 5 menit)
+
+| Langkah | Aksi | Hasil yang ditunjukkan |
+|---|---|---|
+| 1 | Login admin → **Penerbitan** → isi data + unggah PDF asli | Tx hash + tautan verifikasi (tercatat di blockchain) |
+| 2 | Logout → **Verifikasi** → pilih PDF asli | **Ijazah asli** + detail blockchain |
+| 3 | Pilih PDF yang diedit 1 karakter | **Tidak terdaftar**: hash berubah, jadi pemalsuan terdeteksi |
+| 4 | Di terminal, ubah nama langsung di database (perintah di bawah), lalu verifikasi ulang | **Data tidak konsisten**, karena blockchain mendeteksi manipulasi database |
+| 5 | Dashboard → **Cabut** ijazah dengan alasan → verifikasi ulang | **Ijazah dicabut** + alasan |
+| 6 | Menu **Admin → Jejak audit** | Semua aksi tercatat (siapa, kapan, IP) |
+
+Perintah untuk langkah 4:
+```bash
+docker compose exec backend node -e "new (require('node:sqlite').DatabaseSync)('/data/vault.db').exec(\"UPDATE ijazah SET nama='Orang Lain'\")"
+```
+
+> **Tips:** setelah langkah 4, kembalikan datanya atau langsung lanjut ke langkah 5 dengan PDF lain, supaya tampilan demo tetap rapi.
+
+---
+
+## Kalimat pembuka (30 detik)
+
+> "Vault Ijazah adalah sistem penerbitan dan verifikasi ijazah berbasis blockchain. Masalah yang kami selesaikan: ijazah palsu sulit dideteksi. Solusinya, setiap ijazah dicatat sidik jarinya di smart contract, sehingga siapa pun bisa mengecek keaslian dalam hitungan detik. Dari sisi DevSecOps, setiap perubahan kode melewati 8 jenis pemindaian keamanan, DAST, dan deploy otomatis dengan rollback. Pipeline otomatis berhenti kalau ditemukan kerentanan tinggi."
+
+## Kalau ada yang tidak berjalan saat presentasi
+
+- **Jangan panik, tunjukkan bukti cadangan:** screenshot dari Tahap 1-8 di [06-langkah-setelah-push.md](06-langkah-setelah-push.md) dan artifact laporan yang sudah diunduh.
+- **Pipeline lama berjalan:** tunjukkan run sebelumnya yang sudah hijau.
+- **Kibana berat atau tidak menyala:** tunjukkan log JSON langsung dengan `docker compose logs backend --tail 20`, lalu tunjukkan halaman jejak audit.
