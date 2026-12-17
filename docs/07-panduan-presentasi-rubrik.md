@@ -157,6 +157,57 @@ Ada **10 container** di `docker-compose.yml`, dibagi 3 kelompok. Monitoring dan 
 **Kalau ditanya:**
 - *Kenapa PR Dependabot versi major tidak di-merge?* Lompatan major (misal Hardhat 3) mengubah API dan butuh perubahan kode. Kami hanya menerima minor/patch otomatis, setelah pipeline hijau.
 - *Ada SBOM?* Ada. Setiap image punya SBOM CycloneDX di artifact `image-*`.
+- *Bedanya Dependabot dengan Trivy/Dependency-Check?* Dependabot **memperbarui** (membuat PR). Trivy dan Dependency-Check **mendeteksi dan memblokir** (pipeline gagal bila ada CVE). Dependabot mengusulkan perbaikan, scanner yang menjadi gerbangnya.
+
+#### Hubungan Dependabot dengan pipeline
+
+Dependabot **bukan job di dalam pipeline**. Ia layanan GitHub terpisah yang tugasnya **membuat Pull Request** untuk memperbarui dependency. Setiap PR dari Dependabot otomatis memicu `devsecops.yml`, jadi pipeline berperan sebagai **penguji dan penjaga gerbang** untuk setiap update yang diusulkan.
+
+```text
+Dependabot (mingguan) ──► PR "bump zod 4.6.6 → 4.7.0"
+                              │
+                              ▼  pull_request trigger
+                     devsecops.yml berjalan
+                              │
+              hijau ──► aman di-merge     merah ──► jangan di-merge
+```
+
+**Yang diperbarui Dependabot** (`.github/dependabot.yml`):
+
+| Ekosistem | Folder | Yang diperbarui |
+|---|---|---|
+| npm | `/backend`, `/frontend`, `/contracts` | Library Node.js (express, ethers, react, hardhat, dll.) |
+| docker | `/backend`, `/frontend`, `/contracts`, `/chain` | Base image di `FROM` (node:alpine, nginx, foundry) |
+| github-actions | `/` | Action yang dipakai workflow (checkout, setup-node, trivy-action, dll.), termasuk SHA pin-nya |
+
+Aturan yang berlaku untuk semuanya:
+
+- jadwal **mingguan**;
+- **cooldown 7 hari**: versi yang baru dirilis ditunggu dulu seminggu, berjaga-jaga kalau paketnya ternyata disusupi (*supply chain attack*);
+- **versi major diabaikan**, karena butuh perubahan kode (kecuali github-actions);
+- update minor/patch **digabung jadi satu PR** per folder.
+
+**Peran setiap job pipeline terhadap PR Dependabot:**
+
+| Job pipeline | Peran untuk PR Dependabot |
+|---|---|
+| Secrets – Gitleaks & TruffleHog | Memastikan PR tidak membawa secret |
+| Smart contract / Backend / Frontend (test, typecheck, build) | **Paling penting.** Membuktikan versi baru tidak merusak aplikasi: 7 test kontrak dan 24 test backend harus tetap lulus, frontend harus tetap bisa dibuild |
+| `npm audit` (di job backend/frontend) | Memastikan versi baru tidak membawa CVE High |
+| SAST – Semgrep / Slither | Memastikan kode tetap bersih. Untuk update action, ruleset `github-actions` juga mengecek workflow |
+| SAST – SonarQube | **Dilewati.** GitHub tidak memberikan repository secret (`SONAR_TOKEN`) ke PR Dependabot |
+| SCA – Trivy fs | **Saling melengkapi.** Dependabot *memperbaiki*, Trivy *memverifikasi* bahwa setelah update tidak ada lagi CVE High/Critical (termasuk dependency transitif) |
+| IaC – Hadolint / Checkov | Untuk PR yang mengubah `FROM`: memastikan Dockerfile tetap sesuai aturan |
+| Build & scan image (Trivy image) | Untuk update base image: membuktikan image baru mengurangi CVE OS dan tidak menambah yang baru |
+| DAST – OWASP ZAP | Menjalankan aplikasi dengan dependency baru lalu menyerangnya. Menangkap perubahan perilaku, misalnya header keamanan hilang setelah nginx diperbarui |
+| Deploy staging | **Tidak jalan** di PR (hanya di `main`). Baru berjalan setelah PR di-merge |
+| Ringkasan pipeline | Menampilkan hasil dan durasi untuk PR tersebut |
+
+**Yang bisa diucapkan:**
+
+> "Dependabot mendeteksi dan *mengusulkan* perbaikan dependency, sedangkan pipeline *memvalidasi* usulan itu. Tidak ada update yang masuk ke main tanpa melewati test, SAST, SCA, image scan, dan DAST. Contohnya, PR Dependabot untuk update GitHub Actions pernah merah di pipeline, sehingga tidak di-merge. Itu artinya quality gate juga berlaku untuk perubahan otomatis."
+
+**Bukti yang bisa dibuka:** tab **Pull requests** (filter `author:app/dependabot`), lalu tab **Actions** (filter branch `dependabot/...`). Contohnya run `dependabot/github_actions/actions-481aac7cdf` (16 Des) yang berstatus *failure*. Run berjudul "github_actions in / … Update" adalah proses internal Dependabot saat mencari update, **bukan** pipeline kita.
 
 ### 2.3 Secrets Management & Detection
 
