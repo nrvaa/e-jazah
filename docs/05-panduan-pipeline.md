@@ -66,7 +66,7 @@ docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.2 dir /repo --co
 # SAST
 docker run --rm -v "$PWD:/src" -w /src semgrep/semgrep semgrep scan --config p/owasp-top-ten --config p/nodejs --error
 # Image scanning
-docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.61.0 image vault-ijazah/backend:local --severity HIGH,CRITICAL
+docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0 image vault-ijazah/backend:local --severity HIGH,CRITICAL
 # IaC
 docker run --rm -v "$PWD:/tf" -w /tf bridgecrew/checkov --config-file .checkov.yaml -d .
 # Security smoke test (stack harus jalan)
