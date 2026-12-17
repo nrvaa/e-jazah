@@ -64,6 +64,23 @@ spec:
             matchLabels: { app.kubernetes.io/name: chain }
       ports: [{ protocol: TCP, port: 8545 }]
 ---
+# Pod smoke test sementara (Ansible deploy.yml) hanya boleh menghubungi frontend:8080,
+# sama seperti pengguna dari luar. Tanpa policy ini pod tersebut terblokir default-deny.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: smoke-test
+spec:
+  podSelector:
+    matchLabels: { app.kubernetes.io/name: smoke-test }
+  policyTypes: [Ingress, Egress]
+  ingress: []
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: { app.kubernetes.io/name: frontend }
+      ports: [{ protocol: TCP, port: 8080 }]
+---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:

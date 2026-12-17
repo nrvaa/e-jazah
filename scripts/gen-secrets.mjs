@@ -5,8 +5,10 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
-const dir = path.resolve(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..", "secrets");
+// fileURLToPath men-decode %20 dll., jadi aman untuk path berisi spasi (mis. "devsecop new")
+const dir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "secrets");
 const force = process.argv.includes("--force");
 const rotateIdx = process.argv.indexOf("--rotate");
 const rotate = rotateIdx > -1 ? process.argv[rotateIdx + 1] : null;

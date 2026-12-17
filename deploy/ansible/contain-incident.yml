@@ -6,7 +6,7 @@
   hosts: local
   gather_facts: false
   vars:
-    kubectl: "kubectl --context {{ kube_context }} -n {{ namespace }}"
+    kubectl: "kubectl --context {{ kube_context }} -n {{ k8s_namespace }}"
     ir_action: ""
   tasks:
     - name: Validasi aksi
@@ -40,7 +40,7 @@
         - name: Perbarui Secret di cluster
           ansible.builtin.shell: |
             set -o pipefail
-            kubectl --context {{ kube_context }} -n {{ namespace }} create secret generic vault-ijazah-secrets \
+            kubectl --context {{ kube_context }} -n {{ k8s_namespace }} create secret generic vault-ijazah-secrets \
               --from-file=jwt_secret={{ project_root }}/secrets/jwt_secret.txt \
               --from-file=vault_encryption_key={{ project_root }}/secrets/vault_encryption_key.txt \
               --from-file=admin_password={{ project_root }}/secrets/admin_password.txt \

@@ -5,7 +5,7 @@
   hosts: local
   gather_facts: false
   vars:
-    kubectl: "kubectl --context {{ kube_context }} -n {{ namespace }}"
+    kubectl: "kubectl --context {{ kube_context }} -n {{ k8s_namespace }}"
     revision: ""
   tasks:
     - name: Riwayat revisi

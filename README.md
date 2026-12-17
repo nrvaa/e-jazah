@@ -50,7 +50,7 @@ Menghentikan: `docker compose down`. Reset total (hapus chain dan data): `docker
 
 ```bash
 cd contracts && npm ci && npx hardhat test          # test smart contract
-cd backend   && npm ci && npm test                  # 22 test API & keamanan
+cd backend   && npm ci && npm test                  # 24 test API & keamanan
 cd frontend  && npm ci && npm run dev               # UI di :5173 (proxy /api ke :4000)
 ```
 
