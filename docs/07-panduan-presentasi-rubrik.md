@@ -37,6 +37,56 @@ Kunci presentasi: **tunjukkan bukti yang berjalan, jangan hanya file konfigurasi
 
 ---
 
+## Daftar container (kalau ditanya "ada berapa container?")
+
+Ada **10 container** di `docker-compose.yml`, dibagi 3 kelompok. Monitoring dan logging adalah *profile*, jadi baru menyala kalau dipanggil.
+
+**Aplikasi inti (selalu jalan, `docker compose up`)**
+
+| # | Container | Fungsi | Port di laptop |
+|---|---|---|---|
+| 1 | `chain` | Node blockchain lokal (Anvil/Foundry) tempat smart contract `IjazahRegistry` berjalan. Statenya disimpan, jadi tidak hilang saat restart | tidak dibuka (jaringan internal) |
+| 2 | `deployer` | Men-deploy smart contract ke `chain`, menulis alamat kontrak ke `localchain.json`, lalu **berhenti** (memang hanya dipakai sekali) | – |
+| 3 | `backend` | API Express/TypeScript: login JWT, penerbitan, pencabutan, dan verifikasi ijazah, enkripsi PDF (AES-256-GCM), database SQLite, metrik Prometheus | tidak dibuka (diakses lewat frontend) |
+| 4 | `frontend` | nginx + React: tampilan web, reverse proxy ke backend, rate limiting, security header | **8080** |
+
+**Monitoring (`--profile monitoring`)**
+
+| # | Container | Fungsi | Port |
+|---|---|---|---|
+| 5 | `prometheus` | Mengumpulkan metrik dari backend (login gagal, akses ditolak, hasil verifikasi) dan mengevaluasi 9 rule alert | **9090** |
+| 6 | `alertmanager` | Menerima alert dari Prometheus, mengelompokkan, lalu meneruskannya | **9093** |
+| 7 | `grafana` | Dashboard visual *Vault Ijazah - Security & Operations* | **3002** |
+
+**Logging / SIEM (`--profile logging`)**
+
+| # | Container | Fungsi | Port |
+|---|---|---|---|
+| 8 | `elasticsearch` | Database pusat penyimpan semua log | tidak dibuka |
+| 9 | `kibana` | Tampilan untuk mencari dan menganalisis log (misalnya filter `app.security : true`) | **5601** |
+| 10 | `filebeat` | Mengambil log JSON dari semua container dan mengirimnya ke Elasticsearch | – |
+
+**Alur data:** pengguna → `frontend` → `backend` → `chain`. Container lain mengawasi dari samping:
+
+- metrik: `prometheus` → `alertmanager` / `grafana`
+- log: `filebeat` → `elasticsearch` → `kibana`
+
+**Jumlah yang terlihat di `docker ps`:**
+
+- mode minimal: 3 container (`deployer` sudah selesai dan keluar)
+- dengan monitoring: 6 container
+- dengan semua profile: 9 container aktif
+
+**Di Kubernetes:** 4 pod, yaitu `chain`, `backend`, dan `frontend` ×2. Di sana `deployer` berjalan sebagai *initContainer* di dalam pod backend.
+
+**Kalau ditanya "kenapa dipisah-pisah?"** Prinsip *least privilege* dan segmentasi:
+
+- Setiap container hanya punya akses yang dibutuhkan, jalan sebagai non-root, dan memakai filesystem read-only.
+- `chain` dan `backend` berada di jaringan internal tanpa akses internet, jadi hanya `frontend` yang bisa dijangkau dari luar.
+- Kalau satu container dibobol, penyerang tidak otomatis menguasai yang lain.
+
+---
+
 ## 1. SDLC Design
 
 ### 1.1 Application design
