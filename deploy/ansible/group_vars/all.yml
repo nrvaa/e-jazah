@@ -1,5 +1,5 @@
 project_root: "{{ playbook_dir }}/../.."
-namespace: vault-ijazah
+k8s_namespace: vault-ijazah
 kube_context: kind-vault
 kind_cluster: vault
 image_tag: local
