@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1.7
 # Node blockchain lokal (Anvil) untuk simulasi. State disimpan di /data agar persisten.
-FROM ghcr.io/foundry-rs/foundry:stable
+FROM ghcr.io/foundry-rs/foundry:stable AS runtime
 # Patch paket OS base image (Trivy menemukan CVE HIGH yang sudah ada perbaikannya).
 USER root
 RUN apt-get update \
