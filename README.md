@@ -62,7 +62,8 @@ cd frontend  && npm ci && npm run dev               # UI di :5173 (proxy /api ke
 4. **Tampering database.** `docker compose exec backend node -e "new (require('node:sqlite').DatabaseSync)('/data/vault.db').exec(\"UPDATE ijazah SET nama='Orang Lain'\")"` → verifikasi ulang → **Data tidak konsisten**, dan alert `MetadataTampered` muncul.
 5. **Cabut.** Dashboard → *Cabut* → verifikasi ulang → **Ijazah dicabut** beserta alasannya.
 6. **Serangan.** `bash scripts/simulate-attack.sh security` (atau satu skenario: `bruteforce`, `forged`, `tamper`, ...) sambil memantau `bash scripts/check-alerts.sh --watch` → alert muncul di Alertmanager, lonjakan di Grafana, event `login_failed` di Kibana.
-7. **Pipeline.** Tunjukkan run GitHub Actions: graph job, laporan ZAP, hasil Trivy, dan latihan rollback.
+7. **DAST lokal.** `bash scripts/zap-scan.sh all` → OWASP ZAP baseline (pasif) + API scan (aktif, terautentikasi), laporan di `reports/zap-*.html`.
+8. **Pipeline.** Tunjukkan run GitHub Actions: graph job, laporan ZAP, hasil Trivy, dan latihan rollback.
 
 ## Deploy ke Kubernetes lokal (kind)
 

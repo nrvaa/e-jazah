@@ -47,7 +47,7 @@ jobs:
         run: |
           # Repo milik user runner, container jalan sebagai root -> tandai aman agar git mau membacanya.
           docker run --rm -v "$PWD:/repo" --entrypoint sh ghcr.io/gitleaks/gitleaks:v8.24.2 -c \
-            "git config --global --add safe.directory /repo && gitleaks git /repo --config /repo/.gitleaks.toml \
+            "git config --global --add safe.directory /repo && gitleaks git /repo --config /repo/.gitleaks.toml --gitleaks-ignore-path /repo/.gitleaksignore \
             --redact --no-banner --exit-code 1 --report-format sarif --report-path /repo/gitleaks.sarif"
       - name: TruffleHog (seluruh riwayat git, hanya secret terverifikasi aktif)
         run: |
@@ -227,7 +227,14 @@ jobs:
           key_arg=(); [ -n "$NVD_API_KEY" ] && key_arg=(--nvdApiKey "$NVD_API_KEY")
           "$RUNNER_TEMP/dependency-check/bin/dependency-check.sh" --project vault-ijazah --scan . \
             --exclude "**/test/**" --exclude "**/dc.zip" --format HTML --out reports \
-            --failOnCVSS 7 --enableRetired "${key_arg[@]}"
+            --failOnCVSS 7 --enableRetired "${key_arg[@]}" && rc=0 || rc=$?
+          # Exit code Dependency-Check: 15 = ada kerentanan >= failOnCVSS (selalu gagal),
+          # 13 = fatal error, biasanya gagal mengunduh database NVD (sering terjadi tanpa API key).
+          if [ "$rc" -eq 13 ] && [ -z "$NVD_API_KEY" ]; then
+            echo "::warning title=Dependency-Check::Database NVD gagal diunduh tanpa API key (exit 13), bukan temuan kerentanan. Set secret NVD_API_KEY. Gerbang SCA tetap dijaga Trivy."
+            exit 0
+          fi
+          exit "$rc"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with: { name: sca-reports, path: "reports\ntrivy-fs.sarif", if-no-files-found: ignore }

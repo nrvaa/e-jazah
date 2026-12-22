@@ -1,0 +1,5 @@
+# False positive yang sudah ditinjau (format: commit:file:rule:baris).
+# Token JWT palsu "alg=none" ({"alg":"none"}.{"sub":"admin"}, tanpa tanda tangan) di skrip simulasi serangan,
+# dipakai untuk membuktikan backend menolak token tanpa tanda tangan. Bukan secret.
+# Sejak commit berikutnya token ini dirakit saat skrip berjalan, jadi tidak muncul lagi sebagai literal.
+d0036fa8046ee5dcdaeecdd4e286691363bb9944:scripts/simulate-attack.sh:jwt:63

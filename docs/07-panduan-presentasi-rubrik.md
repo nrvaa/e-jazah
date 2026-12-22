@@ -7,6 +7,8 @@ Pegangan saat dosen meminta "tunjukkan rubrik nomor sekian". Setiap item berisi:
 
 Kunci presentasi: **tunjukkan bukti yang berjalan, jangan hanya file konfigurasi.** Urutannya selalu: config → hasil di pipeline → (kalau ada) demo langsung.
 
+> **Catatan link sumber kode:** nomor baris sesuai kondisi repo 22 Des 2026. Kalau kode diubah dan barisnya bergeser, cari nama fungsi atau step yang disebut di kolom "Isi".
+
 ---
 
 ## Persiapan 15 menit sebelum presentasi
@@ -91,6 +93,18 @@ Ada **10 container** di `docker-compose.yml`, dibagi 3 kelompok. Monitoring dan 
 
 ### 1.1 Application design
 
+**Sumber kode:**
+
+| Lokasi | Isi |
+|---|---|
+| [docs/01-perancangan-aplikasi.md](../docs/01-perancangan-aplikasi.md) | Dokumen desain: kebutuhan, arsitektur, sequence diagram, Secure SDLC |
+| [contracts/contracts/IjazahRegistry.sol:42](../contracts/contracts/IjazahRegistry.sol#L42) | Smart contract: `issue()` (baris 42), `revoke()` (55), `verify()` (70), kill-switch `pause()` (81) |
+| [backend/src/crypto.ts:21](../backend/src/crypto.ts#L21) | `metadataHash()` (sidik jari metadata on-chain) dan `encrypt()` AES-256-GCM (baris 27) |
+| [backend/src/routes/verify.ts:22](../backend/src/routes/verify.ts#L22) | Logika verifikasi: `VALID` / `REVOKED` / `NOT_FOUND` / `TAMPERED` |
+| [backend/src/routes/ijazah.ts:18](../backend/src/routes/ijazah.ts#L18) | Validasi input penerbitan (zod) dan cek file PDF |
+| [docs/openapi.yaml](../docs/openapi.yaml) | Spesifikasi API (14 endpoint) |
+| [docker-compose.yml:18](../docker-compose.yml#L18) | Arsitektur container dan 5 jaringan (baris 165) |
+
 **Buka:**
 - [01-perancangan-aplikasi.md](01-perancangan-aplikasi.md) di GitHub (diagram Mermaid dirender otomatis)
 - Scroll ke: tabel kebutuhan → diagram arsitektur → sequence diagram penerbitan → tabel Secure SDLC
@@ -106,6 +120,16 @@ Ada **10 container** di `docker-compose.yml`, dibagi 3 kelompok. Monitoring dan 
 - *Bagaimana kalau database diubah?* Hash metadata ikut dicatat on-chain. Saat verifikasi keduanya dibandingkan, dan kalau berbeda statusnya menjadi `TAMPERED` (bisa didemokan, lihat bagian Demo).
 
 ### 1.2 Threat modeling
+
+**Sumber kode:**
+
+| Lokasi | Isi |
+|---|---|
+| [docs/threat-model/vault-ijazah-dfd-level0.threat-dragon.json](../docs/threat-model/vault-ijazah-dfd-level0.threat-dragon.json) | DFD level 0 (konteks), 18 threat. Buka di OWASP Threat Dragon |
+| [docs/threat-model/vault-ijazah-dfd-level1.threat-dragon.json](../docs/threat-model/vault-ijazah-dfd-level1.threat-dragon.json) | DFD level 1 (proses utama), 29 threat |
+| [docs/threat-model/vault-ijazah-dfd-level2.threat-dragon.json](../docs/threat-model/vault-ijazah-dfd-level2.threat-dragon.json) | DFD level 2: autentikasi, penerbitan, verifikasi (31 threat) |
+| [docs/02-threat-model.md](../docs/02-threat-model.md) | Tabel STRIDE, skor risiko, mitigasi, risiko residual |
+| [backend/src/routes/auth.ts:10](../backend/src/routes/auth.ts#L10) | Contoh mitigasi T01 brute force: lockout 5x gagal (baris 10, 61-70) + rate limit (39) |
 
 **Buka:**
 - Threat Dragon: buka `docs/threat-model/vault-ijazah-dfd-level0.threat-dragon.json`, lalu level 1 dan level 2
@@ -127,6 +151,18 @@ Ada **10 container** di `docker-compose.yml`, dibagi 3 kelompok. Monitoring dan 
 
 ### 2.1 SAST
 
+**Sumber kode:**
+
+| Lokasi | Isi |
+|---|---|
+| [.github/workflows/devsecops.yml:145](../.github/workflows/devsecops.yml#L145) | Job `semgrep`, step scan di baris 154 (`--error` = gagal bila ada temuan) |
+| [.github/workflows/devsecops.yml:80](../.github/workflows/devsecops.yml#L80) | Job `slither` (Solidity, `--fail-high`) + perbaikan path SARIF (baris 100) |
+| [.github/workflows/devsecops.yml:165](../.github/workflows/devsecops.yml#L165) | Job `sonarqube` (quality gate) |
+| [.semgrepignore](../.semgrepignore) | Path yang dikecualikan Semgrep |
+| [contracts/slither.config.json](../contracts/slither.config.json) | Konfigurasi Slither |
+| [sonar-project.properties](../sonar-project.properties) | Konfigurasi SonarQube |
+| [backend/src/crypto.ts:30](../backend/src/crypto.ts#L30) | Temuan Semgrep yang diperbaiki: `authTagLength: 16` pada AES-GCM |
+
 **Buka:**
 1. `.github/workflows/devsecops.yml`, job `semgrep`, `slither`, `sonarqube`
 2. Run pipeline → job **SAST - Semgrep** → log yang menunjukkan 0 temuan blocking
@@ -144,6 +180,17 @@ Ada **10 container** di `docker-compose.yml`, dibagi 3 kelompok. Monitoring dan 
 - *Kenapa pipeline tetap hijau padahal ada alert?* Gerbang pipeline memblokir temuan **High** (`--fail-high`). Temuan Low tetap dicatat di Code scanning supaya terlihat dan ditinjau.
 
 ### 2.2 SCA
+
+**Sumber kode:**
+
+| Lokasi | Isi |
+|---|---|
+| [.github/workflows/devsecops.yml:185](../.github/workflows/devsecops.yml#L185) | Job `sca`: Trivy filesystem (baris 194), Dependency-Check (222) |
+| [.github/workflows/devsecops.yml:109](../.github/workflows/devsecops.yml#L109) | Job `backend` dan `frontend` (129): `npm audit --audit-level=high` |
+| [.github/workflows/devsecops.yml:316](../.github/workflows/devsecops.yml#L316) | SBOM CycloneDX per image |
+| [.github/dependabot.yml](../.github/dependabot.yml) | Dependabot: npm, docker, github-actions, cooldown 7 hari |
+| [backend/package.json](../backend/package.json) | Perbaikan temuan SCA: `overrides` untuk `ws`, upgrade `zod` |
+| [.trivyignore](../.trivyignore) | Pengecualian Trivy beserta alasannya |
 
 **Buka:**
 1. Job **SCA - Trivy & OWASP Dependency-Check**
@@ -213,6 +260,19 @@ Aturan yang berlaku untuk semuanya:
 
 ### 2.3 Secrets Management & Detection
 
+**Sumber kode:**
+
+| Lokasi | Isi |
+|---|---|
+| [.github/workflows/devsecops.yml:46](../.github/workflows/devsecops.yml#L46) | Gitleaks (baris 46) dan TruffleHog (52) memindai seluruh riwayat git |
+| [.gitleaks.toml](../.gitleaks.toml) | Rule Gitleaks + rule khusus (kunci AES, private key Ethereum) |
+| [.gitleaksignore](../.gitleaksignore) | False positive yang sudah ditinjau (token palsu `alg=none`) |
+| [.pre-commit-config.yaml](../.pre-commit-config.yaml) | Gitleaks di laptop sebelum commit |
+| [scripts/gen-secrets.mjs](../scripts/gen-secrets.mjs) | Pembuat secret acak (`--rotate` untuk rotasi) |
+| [backend/src/config.ts:29](../backend/src/config.ts#L29) | Secret dibaca dari file (`*_FILE`), bukan environment variable |
+| [docker-compose.yml:172](../docker-compose.yml#L172) | Docker secrets |
+| [.gitignore](../.gitignore) | Folder `secrets/` tidak pernah masuk git |
+
 **Buka:**
 1. Job **Secrets - Gitleaks & TruffleHog** → log "no leaks found"
 2. `.gitignore` (folder `secrets/`), `.pre-commit-config.yaml`, `.gitleaks.toml`
@@ -237,6 +297,16 @@ Aturan yang berlaku untuk semuanya:
 
 ### 3.1 Container Image Scanning
 
+**Sumber kode:**
+
+| Lokasi | Isi |
+|---|---|
+| [.github/workflows/devsecops.yml:278](../.github/workflows/devsecops.yml#L278) | Job `build-images` (matrix 4 image), Trivy image scan di baris 303 |
+| [backend/Dockerfile:25](../backend/Dockerfile#L25) | Multi-stage, npm dihapus dari runtime, `USER` non-root (baris 25) |
+| [frontend/Dockerfile](../frontend/Dockerfile) | nginx-unprivileged (non-root) |
+| [chain/Dockerfile:7](../chain/Dockerfile#L7) | Perbaikan 10 CVE OS: `apt-get upgrade` (baris 7) |
+| [contracts/Dockerfile](../contracts/Dockerfile) | Image deployer minimal (hanya ethers) |
+
 **Buka:**
 1. Job **Build & scan image** (4 matrix: backend, frontend, deployer, chain) → log Trivy 0 High/Critical
 2. `backend/Dockerfile`: multi-stage build, `USER 1000`, npm dihapus dari image runtime
@@ -247,6 +317,18 @@ Aturan yang berlaku untuk semuanya:
 - **Temuan nyata:** image chain (base Ubuntu) awalnya punya 10 CVE HIGH di paket OS. Diperbaiki dengan `apt-get upgrade` saat build.
 
 ### 3.2 Infrastructure as Code Security & Hardening
+
+**Sumber kode:**
+
+| Lokasi | Isi |
+|---|---|
+| [deploy/terraform/main.tf:23](../deploy/terraform/main.tf#L23) | Namespace Pod Security `restricted` (baris 23), ResourceQuota (31), LimitRange |
+| [deploy/k8s/backend.yaml:52](../deploy/k8s/backend.yaml#L52) | `securityContext`: non-root, `readOnlyRootFilesystem` (68), drop ALL capabilities, seccomp |
+| [deploy/k8s/kustomization.yaml](../deploy/k8s/kustomization.yaml) | Daftar manifest yang di-deploy |
+| [.github/workflows/devsecops.yml:242](../.github/workflows/devsecops.yml#L242) | Job `iac`: Checkov (249), Kubescape (256), Hadolint (260) |
+| [.checkov.yaml](../.checkov.yaml) | Pengecualian Checkov beserta alasannya |
+| [.hadolint.yaml](../.hadolint.yaml) | Konfigurasi Hadolint |
+| [docker-compose.yml:8](../docker-compose.yml#L8) | Hardening container: `no-new-privileges`, `cap_drop: ALL` (10), `read_only` (33) |
 
 **Buka:**
 1. `deploy/terraform/main.tf`: namespace dengan Pod Security `restricted`, ResourceQuota, LimitRange
@@ -263,6 +345,17 @@ Aturan yang berlaku untuk semuanya:
 - *Kenapa ada check yang di-skip?* Contohnya CKV_K8S_43 (image digest): image lokal di kind belum punya digest registry. Semua pengecualian tertulis beserta alasannya di `.checkov.yaml`.
 
 ### 3.3 Network & Cloud Security
+
+**Sumber kode:**
+
+| Lokasi | Isi |
+|---|---|
+| [deploy/k8s/networkpolicies.yaml:7](../deploy/k8s/networkpolicies.yaml#L7) | NetworkPolicy default-deny + allow minimum |
+| [scripts/verify-netpol.sh](../scripts/verify-netpol.sh) | Bukti NetworkPolicy bekerja (dijalankan di CI baris 418) |
+| [docker-compose.yml:165](../docker-compose.yml#L165) | Segmentasi jaringan: `app` dan `chain` `internal: true` (baris 167-168) |
+| [frontend/nginx.conf:3](../frontend/nginx.conf#L3) | Load balancer `least_conn` (baris 3), rate limit (9), security header (26) |
+| [deploy/k8s/frontend.yaml:69](../deploy/k8s/frontend.yaml#L69) | PodDisruptionBudget (69), Ingress (78), 2 replika |
+| [scripts/security-smoke.sh](../scripts/security-smoke.sh) | 19 cek keamanan: header, rate limit, bypass auth |
 
 **Buka:**
 1. `deploy/k8s/networkpolicies.yaml`: default-deny, lalu allow seperlunya
@@ -290,6 +383,16 @@ Aturan yang berlaku untuk semuanya:
 
 ### 4.1 Security Quality Gates & Fail-Fast
 
+**Sumber kode:**
+
+| Lokasi | Isi |
+|---|---|
+| [.github/workflows/devsecops.yml:280](../.github/workflows/devsecops.yml#L280) | `needs:` gerbang: build hanya jalan bila 8 job keamanan lolos |
+| [.github/workflows/devsecops.yml:285](../.github/workflows/devsecops.yml#L285) | `fail-fast: true` pada matrix build |
+| [.github/workflows/devsecops.yml:386](../.github/workflows/devsecops.yml#L386) | Job `deploy-staging` butuh DAST + SonarQube lolos |
+| [.github/workflows/devsecops.yml:3](../.github/workflows/devsecops.yml#L3) | Pemicu pipeline: push, PR, jadwal mingguan, manual |
+| [.zap/rules.tsv](../.zap/rules.tsv) | Rule ZAP berisiko tinggi = `FAIL` |
+
 **Buka:**
 1. Halaman ringkasan run → **graph job**
 2. Di `devsecops.yml`, tunjukkan `needs:` di job `build-images` (butuh 8 job lolos) dan `fail-fast: true`
@@ -302,11 +405,48 @@ Aturan yang berlaku untuk semuanya:
 
 ### 4.2 DAST & Dynamic Testing Integration
 
+**Sumber kode:**
+
+| Lokasi | Isi |
+|---|---|
+| [.github/workflows/devsecops.yml:331](../.github/workflows/devsecops.yml#L331) | Job `dast`: smoke test (352), ZAP baseline (354), ZAP API scan (362) |
+| [scripts/zap-scan.sh](../scripts/zap-scan.sh) | Versi lokal ZAP (baseline + API scan) |
+| [scripts/security-smoke.sh](../scripts/security-smoke.sh) | Smoke test keamanan buatan sendiri |
+| [.zap/rules.tsv](../.zap/rules.tsv) | Rule FAIL/WARN/IGNORE |
+| [docs/openapi.yaml](../docs/openapi.yaml) | Spec yang dipakai ZAP untuk menyerang API |
+| [backend/src/routes/ijazah.ts:46](../backend/src/routes/ijazah.ts#L46) | Perbaikan temuan ZAP: multipart rusak dibalas 400, bukan 500 |
+| [backend/src/routes/auth.ts:17](../backend/src/routes/auth.ts#L17) | Perbaikan temuan ZAP: validasi username (stored XSS di audit log) |
+
 **Buka:**
 1. Job **DAST - OWASP ZAP** → step smoke test (19 cek PASS), ZAP baseline, ZAP API scan
 2. File `zap-api.html` dari artifact `dast-reports`
 3. `.zap/rules.tsv`: rule berisiko tinggi di-set `FAIL`
 4. `docs/openapi.yaml`: spec yang dipakai ZAP untuk menyerang API
+
+**Demo ZAP langsung di laptop** (Docker + stack harus menyala):
+
+| Perintah | Yang dilakukan | Durasi |
+|---|---|---|
+| `bash scripts/zap-scan.sh baseline` | **Pasif.** ZAP menjelajahi seluruh UI lewat nginx dan memeriksa header keamanan, cookie, kebocoran informasi, dan CSP, tanpa mengirim serangan | ±3–4 menit (termasuk unduh image pertama kali) |
+| `bash scripts/zap-scan.sh api` | **Aktif.** ZAP login sebagai admin, lalu menyerang ke-14 endpoint di `openapi.yaml` dengan SQL injection, XSS, path traversal, command injection, dll. (164 URL) | ±2–3 menit |
+| `bash scripts/zap-scan.sh all` | Keduanya | ±6 menit |
+
+- **Hasil** tampil di terminal (`FAIL-NEW: 0 … PASS: …`). Laporan lengkap ada di `reports/zap-baseline.html` dan `reports/zap-api.html`; buka di browser untuk ditunjukkan ke dosen.
+- **Pemulihan otomatis:** selama `api` berjalan, rate limit backend dimatikan sementara. Sesudahnya skrip otomatis menyalakannya lagi dan membuka kunci akun admin (ZAP ikut mencoba login berkali-kali).
+- **Bonus demo:** jalankan `bash scripts/check-alerts.sh --watch` di terminal lain. Serangan ZAP ke endpoint login akan memicu alert `BruteForceLogin`. Itu bukti DAST (4.2) dan monitoring (5.2) saling terhubung.
+- **Hasil uji lokal 22 Des 2026:**
+  - baseline: 0 FAIL, 63 PASS, 2 WARN
+  - API scan: 0 FAIL, 104 PASS, 3 WARN
+
+**Arti WARN yang muncul** (tidak berbahaya, sudah ditinjau):
+
+| WARN | Penjelasan |
+|---|---|
+| ZAP is Out of Date | Versi ZAP di image lebih lama dari rilis terbaru. Versi sengaja dikunci (2.16.1) agar hasil pipeline konsisten |
+| Information Disclosure - Suspicious Comments | Kata seperti "TODO"/"debug" di file JavaScript hasil build, berasal dari library pihak ketiga, bukan data sensitif |
+| Unexpected Content-Type | Endpoint unduh ijazah mengembalikan `application/pdf`, bukan JSON. Memang begitu desainnya |
+| Timestamp Disclosure - Unix | Respon berisi waktu terbit/cabut ijazah. Memang data yang ditampilkan |
+| Private IP Disclosure | Jejak audit mencatat IP internal Docker. Endpoint ini hanya bisa diakses admin |
 
 **Jelaskan:**
 - "Aplikasi dijalankan di staging (docker compose) dari image hasil build, lalu diserang otomatis sebelum boleh di-deploy."
@@ -319,6 +459,15 @@ Aturan yang berlaku untuk semuanya:
 - *Kenapa API scan langsung ke backend dan rate limit dimatikan?* Awalnya ZAP melaporkan SQL injection. Setelah diselidiki, itu false positive: ZAP membandingkan respon 401 dengan 429 (rate limit) dan menganggapnya perubahan hasil query. Jadi khusus API scan rate limit dimatikan, sedangkan rate limit sendiri diuji terpisah di smoke test. Keputusan ini didokumentasikan, bukan disembunyikan.
 
 ### 4.3 Pipeline Efficiency & Speed
+
+**Sumber kode:**
+
+| Lokasi | Isi |
+|---|---|
+| [.github/workflows/devsecops.yml:21](../.github/workflows/devsecops.yml#L21) | `concurrency`: run lama dibatalkan otomatis |
+| [.github/workflows/devsecops.yml:301](../.github/workflows/devsecops.yml#L301) | Cache layer Docker (`type=gha`) |
+| [.github/workflows/devsecops.yml:109](../.github/workflows/devsecops.yml#L109) | Cache npm (`setup-node` + `cache: npm`) |
+| [.github/workflows/devsecops.yml:441](../.github/workflows/devsecops.yml#L441) | Job `pipeline-report`: tabel durasi per job di Summary |
 
 **Buka:**
 1. Halaman ringkasan run → bagian **Ringkasan pipeline** (tabel durasi per job)
@@ -337,6 +486,16 @@ Aturan yang berlaku untuk semuanya:
 
 ### 5.1 Centralized Logging & SIEM Integration
 
+**Sumber kode:**
+
+| Lokasi | Isi |
+|---|---|
+| [backend/src/logger.ts:4](../backend/src/logger.ts#L4) | Log JSON (pino), redaksi field sensitif (baris 4), `securityEvent()` (24) |
+| [backend/src/db.ts:84](../backend/src/db.ts#L84) | Tabel `audit_log` (jejak audit permanen) |
+| [monitoring/filebeat/filebeat.yml](../monitoring/filebeat/filebeat.yml) | Filebeat: kirim log container ke Elasticsearch |
+| [docker-compose.yml:130](../docker-compose.yml#L130) | Elasticsearch, Kibana (141), Filebeat (151), profile `logging` |
+| [frontend/src/pages/AdminPage.tsx](../frontend/src/pages/AdminPage.tsx) | Halaman Jejak audit |
+
 **Buka:**
 1. Kibana → Discover → filter `app.security : true`. Tunjukkan event `login_failed`, `authz_denied`, `ijazah_revoked`.
 2. Aplikasi → menu **Admin → Jejak audit**
@@ -349,6 +508,19 @@ Aturan yang berlaku untuk semuanya:
 - "Password dan token otomatis disensor sebelum masuk log."
 
 ### 5.2 Real-time Monitoring & Alerting
+
+**Sumber kode:**
+
+| Lokasi | Isi |
+|---|---|
+| [backend/src/metrics.ts:14](../backend/src/metrics.ts#L14) | Metrik keamanan + baseline 0 untuk deteksi serangan cepat (baris 48) |
+| [monitoring/prometheus/alerts.yml](../monitoring/prometheus/alerts.yml) | 9 rule alert |
+| [monitoring/prometheus/alerts.test.yml](../monitoring/prometheus/alerts.test.yml) | Unit test rule alert (13 kasus, jalan di CI baris 266) |
+| [monitoring/prometheus/prometheus.yml](../monitoring/prometheus/prometheus.yml) | Konfigurasi scrape (15 detik) |
+| [monitoring/alertmanager/alertmanager.yml](../monitoring/alertmanager/alertmanager.yml) | Routing alert + `inhibit_rules` (baris 18) |
+| [monitoring/grafana/dashboards/vault-ijazah.json](../monitoring/grafana/dashboards/vault-ijazah.json) | Dashboard Grafana (10 panel) |
+| [scripts/simulate-attack.sh](../scripts/simulate-attack.sh) | Simulasi 7 skenario serangan/gangguan |
+| [scripts/check-alerts.sh](../scripts/check-alerts.sh) | Pemantau status alert di terminal |
 
 **Demo langsung (paling meyakinkan):**
 
@@ -381,6 +553,7 @@ Daftar skenario `scripts/simulate-attack.sh`:
 | `security` | Kelima skenario di atas berurutan | 5 alert keamanan | ±3 menit |
 | `backend-down` | Backend dimatikan. Skrip menunggu sampai alert firing, lalu menyalakannya lagi | `BackendDown` | ±1,5 menit |
 | `chain-down` | Jaringan node blockchain diputus 7,5 menit sambil pengguna terus memverifikasi. Dipulihkan otomatis | `BlockchainUnreachable`, `HighErrorRate`, `SlowResponses` | ±8 menit |
+| `pulihkan` | Bukan serangan. Menyambungkan lagi jaringan blockchain kalau `chain-down` terhenti di tengah (laptop sleep/mati), misalnya kalau verifikasi tiba-tiba error terus | – | ±5 detik |
 
 Catatan saat demo:
 
@@ -418,6 +591,16 @@ Catatan saat demo:
 
 ### 5.3 Incident Response & Rollback
 
+**Sumber kode:**
+
+| Lokasi | Isi |
+|---|---|
+| [docs/03-sop-respon-insiden.md](../docs/03-sop-respon-insiden.md) | 5 SOP respon insiden (IR-01 s.d. IR-05) |
+| [deploy/ansible/deploy.yml:48](../deploy/ansible/deploy.yml#L48) | Deploy + `rescue:` rollback otomatis (baris 68) |
+| [deploy/ansible/rollback.yml](../deploy/ansible/rollback.yml) | Rollback manual |
+| [deploy/ansible/contain-incident.yml:23](../deploy/ansible/contain-incident.yml#L23) | Kill-switch `pause()` smart contract, rotasi JWT |
+| [.github/workflows/devsecops.yml:420](../.github/workflows/devsecops.yml#L420) | Latihan rollback di CI (input `rollback_drill`, baris 12) |
+
 **Buka:**
 1. [03-sop-respon-insiden.md](03-sop-respon-insiden.md): 5 SOP dengan tingkat keparahan dan langkah NIST
 2. `deploy/ansible/deploy.yml`: blok `rescue` (rollback otomatis)
@@ -437,6 +620,18 @@ Catatan saat demo:
 | 6.1 Dokumen perancangan (minggu 6) | Laporan yang disusun dari `docs/01` + `docs/02` (diunggah ke LMS) |
 | 6.2 Demo aplikasi (minggu 11) | Ikuti skenario demo di bawah |
 | 6.3 Paper (minggu 14) | Paper di LMS. Bahannya `docs/`, screenshot, dan angka-angka pipeline |
+
+**Sumber kode (bahan dokumen):**
+
+| Lokasi | Isi |
+|---|---|
+| [README.md](../README.md) | Ringkasan proyek, cara menjalankan, alur demo |
+| [docs/01-perancangan-aplikasi.md](01-perancangan-aplikasi.md) | Dokumen perancangan (bahan 6.1) |
+| [docs/02-threat-model.md](02-threat-model.md) | Threat model STRIDE (bahan 6.1) |
+| [docs/03-sop-respon-insiden.md](03-sop-respon-insiden.md) | SOP respon insiden |
+| [docs/04-pemetaan-rubrik.md](04-pemetaan-rubrik.md) | Pemetaan setiap rubrik ke implementasi |
+| [docs/05-panduan-pipeline.md](05-panduan-pipeline.md) | Penjelasan pipeline per tahap |
+| [SECURITY.md](../SECURITY.md) | Kebijakan keamanan dan pelaporan celah |
 
 ---
 
