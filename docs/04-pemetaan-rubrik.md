@@ -38,7 +38,7 @@ Setiap baris rubrik dipetakan ke file implementasi dan bukti yang bisa ditunjukk
 | No | Aspek | Implementasi | Bukti |
 |---|---|---|---|
 | 5.1 | Centralized logging & SIEM | Log JSON terstruktur (pino) dengan redaksi field sensitif, event keamanan diberi `security:true`, audit log di DB + endpoint `/api/audit`. Profile `logging`: Filebeat → Elasticsearch → Kibana | Kibana: filter `app.security:true`. Halaman Admin → Jejak audit |
-| 5.2 | Real-time monitoring & alerting | Endpoint `/metrics` (prom-client): login gagal, akses ditolak, hasil verifikasi, operasi ijazah, status chain, latency. 9 rule alert (`monitoring/prometheus/alerts.yml`), Alertmanager, dashboard Grafana ter-provision | Screenshot dashboard Grafana, alert `BruteForceLogin` firing setelah `security-smoke.sh` |
+| 5.2 | Real-time monitoring & alerting | Endpoint `/metrics` (prom-client): login gagal, akses ditolak, hasil verifikasi, operasi ijazah, status chain, latency. 9 rule alert (`monitoring/prometheus/alerts.yml`) dengan unit test promtool (`alerts.test.yml`, 13 kasus, jalan di CI), Alertmanager, dashboard Grafana ter-provision | Screenshot dashboard Grafana, alert `BruteForceLogin` firing setelah `security-smoke.sh` |
 | 5.3 | Incident response & rollback | [03-sop-respon-insiden.md](03-sop-respon-insiden.md) (5 SOP); Ansible `deploy.yml` (rollback otomatis bila smoke test gagal), `rollback.yml`, `contain-incident.yml` (pause kontrak, rotasi JWT); latihan rollback di pipeline (`rollback_drill`) | Log job deploy saat `rollback_drill=true`, `kubectl rollout history` |
 
 ## 6. Dokumentasi

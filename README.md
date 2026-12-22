@@ -50,7 +50,7 @@ Menghentikan: `docker compose down`. Reset total (hapus chain dan data): `docker
 
 ```bash
 cd contracts && npm ci && npx hardhat test          # test smart contract
-cd backend   && npm ci && npm test                  # 24 test API & keamanan
+cd backend   && npm ci && npm test                  # 25 test API & keamanan
 cd frontend  && npm ci && npm run dev               # UI di :5173 (proxy /api ke :4000)
 ```
 
@@ -61,7 +61,7 @@ cd frontend  && npm ci && npm run dev               # UI di :5173 (proxy /api ke
 3. **Verifikasi palsu.** Edit 1 karakter PDF (atau pakai PDF lain) → **Tidak terdaftar**.
 4. **Tampering database.** `docker compose exec backend node -e "new (require('node:sqlite').DatabaseSync)('/data/vault.db').exec(\"UPDATE ijazah SET nama='Orang Lain'\")"` → verifikasi ulang → **Data tidak konsisten**, dan alert `MetadataTampered` muncul.
 5. **Cabut.** Dashboard → *Cabut* → verifikasi ulang → **Ijazah dicabut** beserta alasannya.
-6. **Serangan.** `bash scripts/security-smoke.sh` → lihat lonjakan di Grafana, alert `BruteForceLogin` di Alertmanager, dan event `login_failed` di Kibana.
+6. **Serangan.** `bash scripts/simulate-attack.sh security` (atau satu skenario: `bruteforce`, `forged`, `tamper`, ...) sambil memantau `bash scripts/check-alerts.sh --watch` → alert muncul di Alertmanager, lonjakan di Grafana, event `login_failed` di Kibana.
 7. **Pipeline.** Tunjukkan run GitHub Actions: graph job, laporan ZAP, hasil Trivy, dan latihan rollback.
 
 ## Deploy ke Kubernetes lokal (kind)

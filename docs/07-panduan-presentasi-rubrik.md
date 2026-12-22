@@ -140,6 +140,8 @@ Ada **10 container** di `docker-compose.yml`, dibagi 3 kelompok. Monitoring dan 
 
 **Kalau ditanya:**
 - *Buktikan pipeline benar-benar gagal kalau ada celah.* Tunjukkan PR demo dari Tahap 7 di [06-langkah-setelah-push.md](06-langkah-setelah-push.md).
+- *Kenapa di Code scanning masih ada 1 alert open?* Itu temuan Slither `timestamp` tingkat **Low** di fungsi `verify()`. Slither memperingatkan penggunaan `block.timestamp` karena nilainya bisa digeser sedikit oleh validator. Di kontrak kami, `revokedAt` hanya dipakai sebagai **penanda** (`!= 0` artinya sudah dicabut) dan sebagai catatan waktu, bukan sebagai syarat waktu (misalnya tenggat). Pergeseran beberapa detik tidak mengubah hasil verifikasi, jadi ini *false positive* untuk konteks kami. Temuan ini sudah ditinjau dan di-*dismiss* dengan alasan tertulis. Inilah proses triage: tidak semua temuan scanner harus diubah kodenya, tapi semuanya harus ditinjau.
+- *Kenapa pipeline tetap hijau padahal ada alert?* Gerbang pipeline memblokir temuan **High** (`--fail-high`). Temuan Low tetap dicatat di Code scanning supaya terlihat dan ditinjau.
 
 ### 2.2 SCA
 
@@ -192,7 +194,7 @@ Aturan yang berlaku untuk semuanya:
 | Job pipeline | Peran untuk PR Dependabot |
 |---|---|
 | Secrets – Gitleaks & TruffleHog | Memastikan PR tidak membawa secret |
-| Smart contract / Backend / Frontend (test, typecheck, build) | **Paling penting.** Membuktikan versi baru tidak merusak aplikasi: 7 test kontrak dan 24 test backend harus tetap lulus, frontend harus tetap bisa dibuild |
+| Smart contract / Backend / Frontend (test, typecheck, build) | **Paling penting.** Membuktikan versi baru tidak merusak aplikasi: 7 test kontrak dan 25 test backend harus tetap lulus, frontend harus tetap bisa dibuild |
 | `npm audit` (di job backend/frontend) | Memastikan versi baru tidak membawa CVE High |
 | SAST – Semgrep / Slither | Memastikan kode tetap bersih. Untuk update action, ruleset `github-actions` juga mengecek workflow |
 | SAST – SonarQube | **Dilewati.** GitHub tidak memberikan repository secret (`SONAR_TOKEN`) ke PR Dependabot |
@@ -349,14 +351,70 @@ Aturan yang berlaku untuk semuanya:
 ### 5.2 Real-time Monitoring & Alerting
 
 **Demo langsung (paling meyakinkan):**
-1. Buka Grafana, dashboard *Vault Ijazah - Security & Operations*
-2. Di terminal jalankan `bash scripts/security-smoke.sh` 2-3 kali
-3. Tunjukkan panel *Login gagal* dan *Akses ditolak* naik
-4. Buka Prometheus `/alerts` → `BruteForceLogin` berubah menjadi *Pending/Firing*
+
+Siapkan 2 terminal Git Bash dan 2 tab browser:
+
+| Layar | Isi |
+|---|---|
+| Terminal 1 (pemantau) | `bash scripts/check-alerts.sh --watch`: status ke-9 alert, refresh tiap 10 detik |
+| Terminal 2 (penyerang) | Tempat menjalankan `bash scripts/simulate-attack.sh <skenario>` |
+| Tab Grafana | http://localhost:3002 → dashboard *Vault Ijazah - Security & Operations* (grafiknya melonjak) |
+| Tab Alertmanager | http://localhost:9093 → alert muncul di sini |
+
+Alur demo:
+
+1. Tunjukkan semua alert masih abu-abu (*inactive*) di terminal 1.
+2. Di terminal 2 jalankan satu skenario, misalnya `bash scripts/simulate-attack.sh forged`.
+3. Dalam 15–60 detik, status di terminal 1 berubah: *inactive* (abu-abu) → *pending* (kuning) → *firing* (merah).
+4. Buka Alertmanager: alert muncul lengkap dengan severity dan ringkasannya.
+5. Buka Grafana: tunjukkan grafik yang melonjak.
+
+Daftar skenario `scripts/simulate-attack.sh`:
+
+| Skenario | Yang disimulasikan | Alert | Waktu |
+|---|---|---|---|
+| `bruteforce` | 30 tebakan password untuk user `attacker` | `BruteForceLogin` | ±1,5 menit |
+| `unauthorized` | 30 akses API admin tanpa token / token palsu `alg=none` | `UnauthorizedAccessSpike` | ±5 detik |
+| `forged` | 20 verifikasi ijazah palsu (hash acak) | `ForgedDiplomaAttempts` | ±5 detik |
+| `tamper` | Orang dalam mengubah nama ijazah langsung di database. Status berubah `VALID` → `TAMPERED`, lalu nama dikembalikan | `MetadataTampered` | ±10 detik |
+| `revoke` | Akun admin "dibajak": 6 ijazah simulasi diterbitkan lalu dicabut | `MassRevocation` | ±1 menit |
+| `security` | Kelima skenario di atas berurutan | 5 alert keamanan | ±3 menit |
+| `backend-down` | Backend dimatikan. Skrip menunggu sampai alert firing, lalu menyalakannya lagi | `BackendDown` | ±1,5 menit |
+| `chain-down` | Jaringan node blockchain diputus 7,5 menit sambil pengguna terus memverifikasi. Dipulihkan otomatis | `BlockchainUnreachable`, `HighErrorRate`, `SlowResponses` | ±8 menit |
+
+Catatan saat demo:
+
+- **Rekomendasi untuk presentasi:** `forged` atau `tamper`. Keduanya cepat, dan `tamper` sekaligus memperlihatkan blockchain mendeteksi manipulasi database.
+- **Setelah `bruteforce`, login dari laptop yang sama diblok rate limit nginx ±1 menit.** Ini perilaku yang benar, jadi jalankan `bruteforce` paling akhir.
+- **Alert kembali *inactive* sendiri** setelah 5–10 menit tanpa serangan, karena rule mengukur jendela waktu terakhir.
+- **Skenario `tamper` dan `revoke` meninggalkan ijazah bernama "Simulasi …"** di daftar. Gunakan prodi "Simulasi Serangan" untuk membedakannya dari data demo.
+- **Kalau `backend-down` sedang aktif, alert keamanan tidak diteruskan Alertmanager.** Itu efek `inhibit_rules`, bukan bug (lihat "Kalau ditanya" di bawah).
 
 **Jelaskan:**
 - "Backend mengekspos metrik keamanan: login gagal, akses ditolak, hasil verifikasi, status blockchain."
 - "Ada 9 rule alert, dari brute force, ijazah palsu, data tampering, sampai backend atau blockchain mati. Alert dikirim ke Alertmanager."
+- "Rule alert juga diperlakukan sebagai kode: ada unit test promtool (`monitoring/prometheus/alerts.test.yml`, 13 kasus) yang berjalan di CI. Setiap alert diuji **menyala saat serangan** dan **diam saat kondisi normal**."
+
+**Hasil uji serangan langsung (17 Des 2026, stack Docker lokal):**
+
+| Skenario serangan / gangguan | Alert | Hasil |
+|---|---|---|
+| 30 percobaan login user tak dikenal selama 75 detik (12 lolos nginx, 18 diblok 429) | `BruteForceLogin` (critical) | Firing ±1 menit setelah mulai |
+| 30 request tanpa token / token palsu `alg=none` dalam 2 detik | `UnauthorizedAccessSpike` | Firing |
+| 20 verifikasi hash acak | `ForgedDiplomaAttempts` | Firing |
+| Nama di database diubah langsung lalu diverifikasi | `MetadataTampered` (critical) | Status verifikasi `TAMPERED`, alert firing |
+| 6 ijazah dicabut dalam 2 menit | `MassRevocation` | Firing |
+| Container backend dimatikan | `BackendDown` (critical) | Firing setelah ±1,5 menit |
+| Jaringan node blockchain diputus 7,5 menit sambil pengguna terus memverifikasi | `BlockchainUnreachable`, `HighErrorRate`, `SlowResponses` | Firing setelah ±2 menit / ±6 menit / ±9 menit |
+
+**Dua bug yang ditemukan dari uji ini dan sudah diperbaiki** (cerita bagus untuk dosen):
+
+1. **Serangan cepat lolos dari deteksi.** Counter berlabel di prom-client baru muncul saat pertama kali bertambah. Serangan 30 request dalam 2 detik terjadi di antara dua scrape (15 detik), sehingga Prometheus melihat nilai awal sudah 30 dan `increase()` = 0. Akibatnya `UnauthorizedAccessSpike` dan `ForgedDiplomaAttempts` tidak menyala. Perbaikan: semua kombinasi label diinisialisasi ke 0 saat backend start (`backend/src/metrics.ts`), dan dijaga dengan test backend.
+2. **False positive `SlowResponses`.** Penerbitan dan pencabutan butuh 2–5 detik karena menunggu konfirmasi blok (block time 2 detik). Ini normal, tapi membuat p95 melewati 2 detik setiap kali admin bekerja. Perbaikan: rute tulis ke blockchain dikecualikan dari rule. Alert yang terlalu sering palsu membuat tim mengabaikan alert (*alert fatigue*).
+
+**Kalau ditanya:**
+- *Alert dikirim ke mana?* Saat ini ke Alertmanager (UI `localhost:9093`) dan dikelompokkan berdasarkan severity. Untuk produksi, receiver tinggal diarahkan ke webhook Discord/Slack/Telegram atau email (URL webhook disimpan sebagai secret).
+- *Kenapa saat backend mati alert keamanan tidak muncul?* Ada `inhibit_rules`: kalau `BackendDown` aktif, alert keamanan ditahan supaya tim fokus pada akar masalah dan tidak dibanjiri alert turunan.
 
 ### 5.3 Incident Response & Rollback
 

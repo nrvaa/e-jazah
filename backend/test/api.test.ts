@@ -31,6 +31,20 @@ describe("health & security headers", () => {
     const res = await request(app).get("/metrics");
     expect(res.text).toContain("vault_login_failures_total");
   });
+
+  it("counter keamanan punya baseline 0 agar serangan cepat pertama tetap terdeteksi alert", async () => {
+    const { app } = setup();
+    const res = await request(app).get("/metrics");
+    for (const series of [
+      'vault_login_failures_total{reason="unknown_user"}',
+      'vault_authz_denied_total{reason="missing_token"}',
+      'vault_verifications_total{result="NOT_FOUND"}',
+      'vault_verifications_total{result="TAMPERED"}',
+      'vault_ijazah_operations_total{op="revoke",status="ok"}',
+    ]) {
+      expect(res.text).toContain(series);
+    }
+  });
 });
 
 describe("auth", () => {

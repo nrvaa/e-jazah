@@ -1,0 +1,207 @@
+# Unit test rule alert: promtool test rules monitoring/prometheus/alerts.test.yml
+# Setiap alert diuji dua arah: menyala saat serangan/gangguan, dan TIDAK menyala saat kondisi normal.
+rule_files:
+  - alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  # ---------- Keamanan ----------
+  - name: brute force login
+    interval: 15s
+    input_series:
+      # 1 login gagal setiap 15 detik = 20 per 5 menit (serangan)
+      - series: 'vault_login_failures_total{job="vault-backend",reason="unknown_user"}'
+        values: "0+1x40"
+      # user lupa password: 3 kali gagal lalu berhenti (normal)
+      - series: 'vault_login_failures_total{job="vault-backend",reason="bad_password"}'
+        values: "0 1 2 3x40"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: BruteForceLogin
+        exp_alerts:
+          - exp_labels: { severity: critical, category: security }
+            exp_annotations:
+              summary: "Indikasi brute force login"
+              description: "Lebih dari 10 login gagal dalam 5 menit (20). Jalankan SOP IR-01."
+
+  - name: login gagal normal tidak memicu brute force
+    interval: 15s
+    input_series:
+      - series: 'vault_login_failures_total{job="vault-backend",reason="bad_password"}'
+        values: "0 1 2 3x40"
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: BruteForceLogin
+        exp_alerts: []
+
+  - name: lonjakan akses ditolak (burst cepat dari counter baseline 0)
+    interval: 15s
+    input_series:
+      # 30 request tanpa token dalam satu interval scrape
+      - series: 'vault_authz_denied_total{job="vault-backend",reason="missing_token"}'
+        values: "0x4 30x20"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: UnauthorizedAccessSpike
+        exp_alerts:
+          - exp_labels: { severity: warning, category: security }
+            exp_annotations:
+              summary: "Lonjakan akses ditolak (401/403)"
+              description: "30 akses ditolak dalam 5 menit. Kemungkinan token curian atau scanning."
+      - eval_time: 8m
+        alertname: UnauthorizedAccessSpike
+        exp_alerts: []
+
+  - name: verifikasi ijazah palsu
+    interval: 15s
+    input_series:
+      - series: 'vault_verifications_total{job="vault-backend",result="NOT_FOUND"}'
+        values: "0x4 20x40"
+      - series: 'vault_verifications_total{job="vault-backend",result="VALID"}'
+        values: "0+5x60"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: ForgedDiplomaAttempts
+        exp_alerts:
+          - exp_labels: { severity: warning, category: security }
+            exp_annotations:
+              summary: "Banyak verifikasi ijazah tidak terdaftar"
+              description: "20 dokumen tidak dikenal diverifikasi dalam 10 menit (indikasi peredaran ijazah palsu)."
+
+  - name: verifikasi asli dalam jumlah besar tidak dianggap pemalsuan
+    interval: 15s
+    input_series:
+      - series: 'vault_verifications_total{job="vault-backend",result="VALID"}'
+        values: "0+5x60"
+      - series: 'vault_verifications_total{job="vault-backend",result="NOT_FOUND"}'
+        values: "0x10 2x50"
+    alert_rule_test:
+      - eval_time: 10m
+        alertname: ForgedDiplomaAttempts
+        exp_alerts: []
+
+  - name: satu kali data dimanipulasi langsung memicu alert
+    interval: 15s
+    input_series:
+      - series: 'vault_verifications_total{job="vault-backend",result="TAMPERED"}'
+        values: "0x4 1x20"
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: MetadataTampered
+        exp_alerts:
+          - exp_labels: { severity: critical, category: security }
+            exp_annotations:
+              summary: "Data ijazah di database tidak cocok dengan blockchain"
+              description: "Ada perubahan data off-chain tanpa lewat blockchain. Jalankan SOP IR-03."
+
+  - name: pencabutan massal vs pencabutan wajar
+    interval: 15s
+    input_series:
+      - series: 'vault_ijazah_operations_total{job="vault-backend",op="revoke",status="ok"}'
+        values: "0x4 6x40"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: MassRevocation
+        exp_alerts:
+          - exp_labels: { severity: warning, category: security }
+            exp_annotations:
+              summary: "Pencabutan ijazah massal"
+              description: "6 ijazah dicabut dalam 10 menit. Pastikan bukan akun issuer yang disusupi."
+
+  - name: dua pencabutan tidak memicu alert
+    interval: 15s
+    input_series:
+      - series: 'vault_ijazah_operations_total{job="vault-backend",op="revoke",status="ok"}'
+        values: "0x4 2x40"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: MassRevocation
+        exp_alerts: []
+
+  # ---------- Ketersediaan & performa ----------
+  - name: backend mati lebih dari 1 menit
+    interval: 15s
+    input_series:
+      - series: 'up{job="vault-backend",instance="backend:4000"}'
+        values: "1x4 0x12"
+    alert_rule_test:
+      - eval_time: 45s
+        alertname: BackendDown
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: BackendDown
+        exp_alerts:
+          - exp_labels: { severity: critical, category: availability, job: vault-backend, instance: "backend:4000" }
+            exp_annotations:
+              summary: "Backend tidak bisa di-scrape"
+              description: "Backend vault-ijazah mati lebih dari 1 menit. Pertimbangkan rollback (SOP IR-04)."
+
+  - name: blockchain tidak terjangkau
+    interval: 15s
+    input_series:
+      - series: 'vault_chain_up{job="vault-backend",instance="backend:4000"}'
+        values: "1x4 0x12"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: BlockchainUnreachable
+        exp_alerts:
+          - exp_labels: { severity: critical, category: availability, job: vault-backend, instance: "backend:4000" }
+            exp_annotations:
+              summary: "Node blockchain/kontrak tidak terjangkau"
+              description: "Penerbitan dan verifikasi ijazah tidak berfungsi."
+
+  - name: error 5xx tinggi selama 5 menit
+    interval: 15s
+    input_series:
+      - series: 'vault_http_request_duration_seconds_count{job="vault-backend",route="/api/verify/:hash",status="503"}'
+        values: "0+10x40"
+      - series: 'vault_http_request_duration_seconds_count{job="vault-backend",route="/api/verify/:hash",status="200"}'
+        values: "0+10x40"
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: HighErrorRate
+        exp_alerts: []
+      - eval_time: 10m
+        alertname: HighErrorRate
+        exp_alerts:
+          - exp_labels: { severity: warning, category: availability }
+            exp_annotations:
+              summary: "Error 5xx di atas 5%"
+              description: "Rasio error 50%."
+
+  - name: verifikasi lambat memicu SlowResponses
+    interval: 15s
+    input_series:
+      # semua request verifikasi selesai di bucket 2-5 detik
+      - series: 'vault_http_request_duration_seconds_bucket{job="vault-backend",route="/api/verify/:hash",le="2"}'
+        values: "0x80"
+      - series: 'vault_http_request_duration_seconds_bucket{job="vault-backend",route="/api/verify/:hash",le="5"}'
+        values: "0+10x80"
+      - series: 'vault_http_request_duration_seconds_bucket{job="vault-backend",route="/api/verify/:hash",le="+Inf"}'
+        values: "0+10x80"
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: SlowResponses
+        exp_alerts:
+          - exp_labels: { severity: warning, category: performance }
+            exp_annotations:
+              summary: "p95 latency di atas 2 detik"
+
+  - name: penerbitan lambat karena menunggu blok TIDAK memicu SlowResponses
+    interval: 15s
+    input_series:
+      - series: 'vault_http_request_duration_seconds_bucket{job="vault-backend",route="/api/ijazah/",le="2"}'
+        values: "0x80"
+      - series: 'vault_http_request_duration_seconds_bucket{job="vault-backend",route="/api/ijazah/",le="5"}'
+        values: "0+10x80"
+      - series: 'vault_http_request_duration_seconds_bucket{job="vault-backend",route="/api/ijazah/",le="+Inf"}'
+        values: "0+10x80"
+      - series: 'vault_http_request_duration_seconds_bucket{job="vault-backend",route="/api/verify/:hash",le="0.1"}'
+        values: "0+10x80"
+      - series: 'vault_http_request_duration_seconds_bucket{job="vault-backend",route="/api/verify/:hash",le="+Inf"}'
+        values: "0+10x80"
+    alert_rule_test:
+      - eval_time: 18m
+        alertname: SlowResponses
+        exp_alerts: []

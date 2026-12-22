@@ -44,3 +44,20 @@ export const chainUp = new client.Gauge({
   help: "1 kalau node blockchain dan kontrak bisa dijangkau",
   registers: [registry],
 });
+
+// Inisialisasi semua kombinasi label ke 0. Counter berlabel baru muncul saat pertama kali
+// bertambah; kalau serangan cepat (puluhan request dalam 1-2 detik) terjadi di antara dua
+// scrape, Prometheus melihat nilai pertama sudah tinggi dan increase() = 0 -> alert tidak
+// menyala. Dengan baseline 0, lonjakan pertama pun terdeteksi.
+for (const reason of ["rate_limited", "invalid_input", "locked", "bad_password", "unknown_user"]) {
+  loginFailures.inc({ reason }, 0);
+}
+for (const reason of ["missing_token", "forbidden_role", "invalid_token"]) {
+  authzDenied.inc({ reason }, 0);
+}
+for (const result of ["VALID", "REVOKED", "NOT_FOUND", "TAMPERED"]) {
+  verifications.inc({ result }, 0);
+}
+for (const op of ["issue", "revoke"]) {
+  for (const status of ["ok", "chain_error"]) ijazahOps.inc({ op, status }, 0);
+}

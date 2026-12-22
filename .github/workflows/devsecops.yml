@@ -95,6 +95,12 @@ jobs:
         run: pipx install "slither-analyzer==${SLITHER_VERSION}"
       - name: Slither (gagal bila ada temuan High)
         run: slither . --config-file slither.config.json --fail-high --sarif slither.sarif
+      # Slither berjalan di folder contracts/, jadi path di SARIF relatif ke folder itu.
+      # Tambahkan prefix "contracts/" agar GitHub Code scanning bisa menemukan file-nya di repo.
+      - name: Perbaiki path SARIF
+        if: always() && hashFiles('contracts/slither.sarif') != ''
+        run: |
+          node -e "const f='slither.sarif',s=JSON.parse(require('fs').readFileSync(f));const fix=o=>{if(o&&typeof o==='object'){if(o.artifactLocation&&typeof o.artifactLocation.uri==='string'&&!o.artifactLocation.uri.startsWith('contracts/contracts/'))o.artifactLocation.uri='contracts/'+o.artifactLocation.uri;Object.values(o).forEach(fix)}};fix(s);require('fs').writeFileSync(f,JSON.stringify(s))"
       - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always() && hashFiles('contracts/slither.sarif') != ''
         continue-on-error: true
@@ -249,6 +255,11 @@ jobs:
           curl -sSfLo "$RUNNER_TEMP/hadolint" "https://github.com/hadolint/hadolint/releases/download/v${HADOLINT_VERSION}/hadolint-linux-x86_64"
           chmod +x "$RUNNER_TEMP/hadolint"
           "$RUNNER_TEMP/hadolint" -c .hadolint.yaml backend/Dockerfile frontend/Dockerfile contracts/Dockerfile chain/Dockerfile
+      # Rule alert juga kode: setiap alert diuji menyala saat serangan dan diam saat kondisi normal.
+      - name: Unit test rule alert Prometheus (promtool)
+        run: |
+          docker run --rm -v "$PWD/monitoring/prometheus:/rules:ro" --entrypoint promtool \
+            prom/prometheus:v3.3.0 test rules /rules/alerts.test.yml
       - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: always()
         continue-on-error: true

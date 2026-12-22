@@ -65,8 +65,12 @@ groups:
           summary: "Error 5xx di atas 5%"
           description: "Rasio error {{ $value | humanizePercentage }}."
 
+      # Penerbitan & pencabutan menunggu konfirmasi transaksi blockchain (block time 2 dtk, wajar 2-5 dtk),
+      # jadi dikecualikan. Kalau tidak, alert ini menyala setiap kali admin bekerja normal (false positive).
       - alert: SlowResponses
-        expr: histogram_quantile(0.95, sum by (le) (rate(vault_http_request_duration_seconds_bucket[5m]))) > 2
+        expr: |
+          histogram_quantile(0.95, sum by (le) (rate(vault_http_request_duration_seconds_bucket{
+            route!~"/api/ijazah/|/api/ijazah/:id/revoke"}[5m]))) > 2
         for: 10m
         labels: { severity: warning, category: performance }
         annotations:
