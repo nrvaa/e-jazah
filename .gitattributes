@@ -1,0 +1,4 @@
+# PDF ijazah demo harus byte-identik (hash-nya tercatat di blockchain): jangan ubah line ending.
+*.pdf binary
+# Skrip shell harus LF supaya bisa dijalankan Git Bash/Linux tanpa error $'\r'.
+*.sh text eol=lf
