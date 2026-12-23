@@ -56,11 +56,13 @@ cd frontend  && npm ci && npm run dev               # UI di :5173 (proxy /api ke
 
 ## Skenario demo
 
-1. **Terbitkan.** Login sebagai admin → *Penerbitan* → isi data dan unggah PDF → muncul tautan verifikasi dan tx hash.
-2. **Verifikasi asli.** Buka halaman *Verifikasi* → pilih PDF yang sama → **Ijazah asli**.
-3. **Verifikasi palsu.** Edit 1 karakter PDF (atau pakai PDF lain) → **Tidak terdaftar**.
-4. **Tampering database.** `docker compose exec backend node -e "new (require('node:sqlite').DatabaseSync)('/data/vault.db').exec(\"UPDATE ijazah SET nama='Orang Lain'\")"` → verifikasi ulang → **Data tidak konsisten**, dan alert `MetadataTampered` muncul.
-5. **Cabut.** Dashboard → *Cabut* → verifikasi ulang → **Ijazah dicabut** beserta alasannya.
+Ijazah dummy (institusi dan nama fiktif, bertanda SPESIMEN) disiapkan dengan `bash scripts/demo-ijazah.sh`. Lihat [demo/ijazah/](demo/ijazah/README.md).
+
+1. **Terbitkan.** Login sebagai admin → *Penerbitan* → isi data `ijazah-baru.pdf` dan unggah PDF-nya → muncul tautan verifikasi dan tx hash.
+2. **Verifikasi asli.** Halaman *Verifikasi* → `ijazah-valid.pdf` (atau `ijazah-baru.pdf` yang baru diterbitkan) → **Ijazah asli**.
+3. **Verifikasi palsu.** `ijazah-palsu.pdf` (salinan yang namanya diedit 1 huruf) → **Tidak terdaftar**.
+4. **Tampering database.** `bash scripts/simulate-attack.sh tamper` → nama di database diubah langsung → **Data tidak konsisten** (TAMPERED) dan alert `MetadataTampered`, lalu nama dikembalikan otomatis.
+5. **Cabut.** `ijazah-dicabut.pdf` → **Ijazah dicabut** beserta alasannya (atau cabut sendiri lewat Dashboard → *Cabut*).
 6. **Serangan.** `bash scripts/simulate-attack.sh security` (atau satu skenario: `bruteforce`, `forged`, `tamper`, ...) sambil memantau `bash scripts/check-alerts.sh --watch` → alert muncul di Alertmanager, lonjakan di Grafana, event `login_failed` di Kibana.
 7. **DAST lokal.** `bash scripts/zap-scan.sh all` → OWASP ZAP baseline (pasif) + API scan (aktif, terautentikasi), laporan di `reports/zap-*.html`.
 8. **Pipeline.** Tunjukkan run GitHub Actions: graph job, laporan ZAP, hasil Trivy, dan latihan rollback.

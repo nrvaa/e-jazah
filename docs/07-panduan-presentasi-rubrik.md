@@ -611,6 +611,97 @@ Catatan saat demo:
 - "Kalau deploy gagal smoke test, Ansible otomatis rollback ke revisi sebelumnya. Ini kami latih di pipeline dengan image yang sengaja dirusak."
 - "Untuk insiden serius seperti kunci issuer bocor, ada kill-switch `pause()`. Penerbitan dan pencabutan berhenti, tapi verifikasi publik tetap jalan."
 
+#### Kesiapan mitigasi per skema (kalau ditanya "bagaimana kalau tidak perlu rollback?")
+
+Penanganan disiapkan dalam 3 lapis:
+1. **Deteksi:** 9 alert Prometheus, tiap alert dipetakan ke SOP IR-01 s.d. IR-05.
+2. **Respon:** 3 playbook Ansible.
+3. **Pertahanan bawaan aplikasi:** lockout akun, rate limit nginx, kill-switch `pause()` di kontrak.
+
+Poin kunci: **rollback hanya mengembalikan versi aplikasi (image), bukan data di blockchain.** Transaksi on-chain tidak bisa dibatalkan. Karena itu insiden keamanan ditangani dengan *containment* (hentikan kontrak, cabut sesi), lalu perbaikan data lewat revoke dan terbit ulang.
+
+| Playbook | Aksi | Dipakai untuk |
+|---|---|---|
+| `deploy.yml` | Deploy + smoke test, **rollback otomatis** bila gagal | Deploy bermasalah |
+| `rollback.yml` | Rollback manual ke revisi sebelumnya atau revisi tertentu | Bug yang baru ketahuan setelah deploy |
+| `contain-incident.yml` | `pause-contract`, `unpause-contract`, `rotate-jwt` | Kredensial bocor, penerbitan ilegal |
+
+**Skema 1: Deploy baru gagal (rollback otomatis, IR-04)**
+
+Contohnya image baru crash atau API tidak merespons. Alurnya di `deploy.yml`:
+1. Catat nomor revisi yang sedang berjalan.
+2. Apply manifest, lalu tunggu rollout (batas 180 detik).
+3. Smoke test `/api/verify/000…` harus menjawab `NOT_FOUND`.
+4. Kalau langkah 2 atau 3 gagal, blok `rescue` menjalankan `kubectl rollout undo` untuk backend dan frontend.
+5. Playbook tetap ditandai **gagal** supaya pipeline merah dan tim tahu.
+
+Bukti: GitHub Actions → Run workflow → centang `rollback_drill`.
+
+**Skema 2: Bug baru ketahuan setelah deploy sukses (rollback manual, IR-04)**
+
+Contohnya smoke test lolos, tetapi 1 jam kemudian `HighErrorRate` menyala.
+```bash
+cd deploy/ansible
+ansible-playbook -i inventory.ini rollback.yml                 # ke revisi sebelumnya
+ansible-playbook -i inventory.ini rollback.yml -e revision=3   # ke revisi tertentu yang diketahui baik
+```
+Versi Docker Compose: `git checkout <commit-baik> && docker compose up -d --build`.
+
+**Skema 3: Akun issuer atau JWT secret bocor (containment, IR-02, SEV-1)**
+
+Contohnya `MassRevocation` menyala karena pencabutan massal tak dikenal. Rollback **tidak menolong** di sini, karena aplikasinya tidak salah; yang terjadi adalah penyalahgunaan akses. Target penanganan ≤ 15 menit:
+```bash
+cd deploy/ansible
+ansible-playbook -i inventory.ini contain-incident.yml -e ir_action=pause-contract
+ansible-playbook -i inventory.ini contain-incident.yml -e ir_action=rotate-jwt
+```
+1. `pause-contract`: `issue` dan `revoke` ditolak (`whenNotPaused`). `verify()` tetap jalan karena hanya membaca.
+2. `rotate-jwt`: secret baru, Secret K8s diperbarui, backend di-restart. Semua token lama, termasuk milik penyerang, tidak berlaku.
+3. Analisis: periksa `GET /api/audit` dan event on-chain.
+4. Perbaikan: ganti password akun, cabut ijazah ilegal, terbitkan ulang ijazah yang dicabut tidak sah.
+5. Pemulihan: `ir_action=unpause-contract`, lalu pantau `MassRevocation`.
+
+**Skema 4: Brute force atau akses tanpa izin (IR-01, SEV-2), tanpa rollback**
+- **Otomatis:** akun terkunci 15 menit setelah 5 kali gagal; nginx membatasi login 5 request/menit.
+- **Manual:** blokir IP di nginx (`deny <ip>;`), lalu redeploy.
+- **Kalau ada login sukses dari IP penyerang:** anggap akun bocor dan lanjut ke Skema 3.
+
+**Skema 5: Data di database diubah (IR-03, SEV-1)**
+
+Pemicunya alert `MetadataTampered`.
+1. Blockchain adalah sumber kebenaran, jadi hasil verifikasi otomatis **TAMPERED** dan pengguna tidak tertipu.
+2. Simpan salinan database sebagai bukti forensik.
+3. Pulihkan baris dari backup, lalu rotasi kunci enkripsi bila server dianggap disusupi.
+
+**Skema 6: Layanan mati (IR-04)**
+
+| Kejadian | Penanganan |
+|---|---|
+| Backend mati | K8s me-restart otomatis (liveness probe). Kalau penyebabnya versi baru, jalankan `rollback.yml` |
+| Blockchain mati | `kubectl rollout restart statefulset/chain`; state dimuat ulang dari volume |
+| Jaringan chain putus (lokal) | `bash scripts/simulate-attack.sh pulihkan` |
+
+**Skema 7: Ijazah palsu beredar (IR-05, SEV-3)**
+
+Pemicunya `ForgedDiplomaAttempts`. Sistem sudah bekerja karena ijazah palsu ditolak, jadi tidak ada tindakan teknis. Lacak IP sumbernya dan laporkan ke bagian hukum kampus.
+
+**Ringkasan: kapan rollback, kapan containment**
+
+| Masalahnya di... | Tindakan |
+|---|---|
+| Kode atau versi aplikasi | Rollback (otomatis `deploy.yml` / manual `rollback.yml`) |
+| Akses atau kredensial | Containment (`pause-contract` + `rotate-jwt`) |
+| Data | Forensik + restore; blockchain sebagai acuan |
+| Serangan dari luar | Pertahanan otomatis (lockout, rate limit) + blokir IP |
+
+**Keterbatasan (akui jujur kalau ditanya):**
+- Di pipeline yang dijalankan hanya `deploy.yml`, beserta rollback otomatis dan `rollback_drill`. `rollback.yml` dan `contain-incident.yml` belum pernah dieksekusi end-to-end.
+- Belum ada backup database otomatis; Skema 5 mengandalkan backup manual.
+- Blokir IP masih manual (edit nginx), belum ada otomatisasi seperti fail2ban.
+- Rotasi kunci enkripsi membuat PDF lama tidak bisa didekripsi; belum ada prosedur migrasi.
+
+Jawaban aman: *"Rollback deploy sudah otomatis dan terbukti lewat rollback drill. Containment sudah disiapkan sebagai playbook dan SOP. Backup database dan blokir IP otomatis adalah pengembangan berikutnya."*
+
 ---
 
 ## 6. Dokumentasi
@@ -637,21 +728,32 @@ Catatan saat demo:
 
 ## Skenario demo aplikasi (± 5 menit)
 
+Siapkan dulu ijazah dummy (sekali sebelum presentasi): `bash scripts/demo-ijazah.sh`. Semua file ada di [demo/ijazah/](../demo/ijazah/README.md), dengan institusi dan nama fiktif yang bertanda SPESIMEN.
+
 | Langkah | Aksi | Hasil yang ditunjukkan |
 |---|---|---|
-| 1 | Login admin → **Penerbitan** → isi data + unggah PDF asli | Tx hash + tautan verifikasi (tercatat di blockchain) |
-| 2 | Logout → **Verifikasi** → pilih PDF asli | **Ijazah asli** + detail blockchain |
-| 3 | Pilih PDF yang diedit 1 karakter | **Tidak terdaftar**: hash berubah, jadi pemalsuan terdeteksi |
-| 4 | Di terminal, ubah nama langsung di database (perintah di bawah), lalu verifikasi ulang | **Data tidak konsisten**, karena blockchain mendeteksi manipulasi database |
-| 5 | Dashboard → **Cabut** ijazah dengan alasan → verifikasi ulang | **Ijazah dicabut** + alasan |
-| 6 | Menu **Admin → Jejak audit** | Semua aksi tercatat (siapa, kapan, IP) |
+| 1 | **Verifikasi** (tanpa login) → pilih `ijazah-baru.pdf` | **Tidak terdaftar**, karena belum diterbitkan |
+| 2 | **Masuk petugas** → login admin → **Penerbitan** → isi data `ijazah-baru.pdf` (tabel di bawah) → **Terbitkan** | "Mencatat ke blockchain..." → tautan verifikasi + tx hash |
+| 3 | **Verifikasi** → `ijazah-baru.pdf` lagi | **Ijazah asli** + detail blockchain. Ini proses penambahan dari awal sampai akhir |
+| 4 | **Verifikasi** → `ijazah-palsu.pdf` (salinan `ijazah-valid.pdf`, "Lestari" diedit jadi "Lestary") | **Tidak terdaftar**: tampilan sama, tapi hash berubah, jadi pemalsuan terdeteksi |
+| 5 | **Verifikasi** → `ijazah-dicabut.pdf` | **Ijazah dicabut** + alasannya |
+| 6 | Terminal: `bash scripts/simulate-attack.sh tamper` | Nama di database diubah langsung → **TAMPERED** → nama dikembalikan otomatis. Blockchain mendeteksi manipulasi database |
+| 7 | Menu **Admin → Jejak audit** | Semua aksi tercatat (siapa, kapan, IP) |
 
-Perintah untuk langkah 4:
-```bash
-docker compose exec backend node -e "new (require('node:sqlite').DatabaseSync)('/data/vault.db').exec(\"UPDATE ijazah SET nama='Orang Lain'\")"
-```
+Data untuk form **Terbitkan ijazah** (langkah 2):
 
-> **Tips:** setelah langkah 4, kembalikan datanya atau langsung lanjut ke langkah 5 dengan PDF lain, supaya tampilan demo tetap rapi.
+| Field | Isi |
+|---|---|
+| Nomor ijazah | `UCN/2026/TI/000124` |
+| Nama lengkap | `Ahmad Fauzan Hidayat` |
+| NIM | `2201234568` |
+| Program studi | `Teknik Informatika` |
+| Tanggal lulus | 28/08/2026 |
+| File PDF ijazah | `demo/ijazah/ijazah-baru.pdf` |
+
+> **Catatan:**
+> - Langkah 2 hanya bisa sekali, karena nomor ijazah yang sama akan ditolak ("Nomor ijazah sudah terdaftar"). Penolakan ini juga bisa ditunjukkan sebagai fitur.
+> - **Jangan** mengubah database dengan perintah `UPDATE` tanpa `WHERE`, karena semua ijazah ikut berubah dan menjadi TAMPERED secara permanen. Gunakan skenario `tamper` di atas, yang hanya mengubah satu ijazah simulasi lalu memulihkannya.
 
 ---
 

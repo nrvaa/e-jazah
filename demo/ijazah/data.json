@@ -1,0 +1,42 @@
+{
+  "valid": {
+    "file": "ijazah-valid.pdf",
+    "nomorIjazah": "UCN/2026/TI/000123",
+    "nama": "Rina Ayu Lestari",
+    "nim": "2201234567",
+    "prodi": "Teknik Informatika",
+    "gelar": "Sarjana Komputer (S.Kom.)",
+    "tanggalLulus": "2026-08-28",
+    "tanggalTeks": "28 Agustus 2026"
+  },
+  "dicabut": {
+    "file": "ijazah-dicabut.pdf",
+    "nomorIjazah": "UCN/2026/SI/000077",
+    "nama": "Dimas Pratama Wijaya",
+    "nim": "2202765432",
+    "prodi": "Sistem Informasi",
+    "gelar": "Sarjana Komputer (S.Kom.)",
+    "tanggalLulus": "2026-08-28",
+    "tanggalTeks": "28 Agustus 2026"
+  },
+  "palsu": {
+    "file": "ijazah-palsu.pdf",
+    "nomorIjazah": "UCN/2026/TI/000123",
+    "nama": "Rina Ayu Lestary",
+    "nim": "2201234567",
+    "prodi": "Teknik Informatika",
+    "gelar": "Sarjana Komputer (S.Kom.)",
+    "tanggalLulus": "2026-08-28",
+    "tanggalTeks": "28 Agustus 2026"
+  },
+  "baru": {
+    "file": "ijazah-baru.pdf",
+    "nomorIjazah": "UCN/2026/TI/000124",
+    "nama": "Ahmad Fauzan Hidayat",
+    "nim": "2201234568",
+    "prodi": "Teknik Informatika",
+    "gelar": "Sarjana Komputer (S.Kom.)",
+    "tanggalLulus": "2026-08-28",
+    "tanggalTeks": "28 Agustus 2026"
+  }
+}
