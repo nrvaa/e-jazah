@@ -89,4 +89,6 @@ bash scripts/verify-netpol.sh
 5. [Panduan pipeline](docs/05-panduan-pipeline.md)
 6. [Checklist setelah push ke GitHub](docs/06-langkah-setelah-push.md)
 7. [Panduan presentasi per rubrik](docs/07-panduan-presentasi-rubrik.md)
-8. [OpenAPI](docs/openapi.yaml)
+8. [Dokumentasi per komponen](docs/08-dokumentasi-komponen.md)
+9. [Kesinambungan antarkomponen](docs/09-kesinambungan-komponen.md)
+10. [OpenAPI](docs/openapi.yaml)
